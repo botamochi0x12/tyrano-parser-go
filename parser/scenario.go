@@ -14,6 +14,12 @@ type ScenarioParser struct {
 	options     ParserOptions
 	result      *types.ParseResult
 	labelMap    map[string]bool // Track labels to detect duplicates
+
+	// Script block state. A block opens when an iscript tag is read, wherever
+	// on its line, and holds every line up to the next endscript tag.
+	inScript      bool
+	scriptLine    int      // the line the block's content starts on
+	scriptContent []string // its lines so far, verbatim
 }
 
 // NewScenarioParser creates a new ScenarioParser with default options
@@ -42,33 +48,70 @@ func NewScenarioParserWithOptions(options ParserOptions) *ScenarioParser {
 	}
 }
 
-// scriptBlockTag returns the tag a trimmed line consists of when the whole
-// line is one bracketed tag ([name ...]) or the "@name ..." shorthand, or nil
-// if it is neither. [iscript]/[endscript] detection uses this instead of exact
-// string equality so that a real parameter (e.g. [endscript stop=""],
-// [iscript cond="..."]) or the @endscript shorthand is still recognized by
-// tag name, and so that the parameter is kept: [endscript stop=true] halts
-// the scenario, which a bare endscript element would not say.
+// endscriptAt returns where an endscript tag starts on a trimmed line inside a
+// script block, or -1 when the whole line is script.
 //
-// This splits the difference between the two reference implementations:
-// kag.parser.js matches endscript via line_str.indexOf("endscript") != -1, a
-// bare substring search that also fires inside a comment or a JS string
-// literal; the TypeScript reimplementation's /^(\[endscript\s*\]|@endscript\b)/
-// (tyranoscript/src/core/parser.ts:116) avoids that false-positive risk but
-// doesn't match an attributed [endscript stop=""] at all, since \s*\] only
-// allows whitespace before the bracket. Requiring the whole trimmed line to
-// be one bracketed or "@" tag, then comparing just its first token, accepts
-// the attributed form like kag.parser.js while still rejecting a stray
-// "endscript" inside other text like the TypeScript version.
-func (sp *ScenarioParser) scriptBlockTag(trimmedLine string) *types.ParsedTag {
-	switch {
-	case strings.HasPrefix(trimmedLine, "@"):
-		return sp.tagParser.scanTag(trimmedLine[1:], sp.currentLine)
-	case strings.HasPrefix(trimmedLine, "[") && strings.HasSuffix(trimmedLine, "]"):
-		return sp.tagParser.scanTag(trimmedLine[1:len(trimmedLine)-1], sp.currentLine)
-	default:
-		return nil
+// This splits the difference between the two reference implementations.
+// kag.parser.js ends a block on any line that contains the word "endscript",
+// a bare substring search that also fires inside a comment or a JavaScript
+// string literal. The TypeScript reimplementation's
+// /^(\[endscript\s*\]|@endscript\b)/ (tyranoscript/src/core/parser.ts) avoids
+// that false positive but misses an attributed [endscript stop=true], and a
+// tag that shares its line with code or with another tag.
+//
+// Looking for the tag itself — "[endscript" anywhere, or a leading
+// "@endscript", with the name ending there — accepts every form the engine
+// does while still leaving the word alone in a comment.
+func endscriptAt(line string) int {
+	if startsTag(line, "@endscript") {
+		return 0
 	}
+	for from := 0; ; from++ {
+		i := strings.Index(line[from:], "[endscript")
+		if i < 0 {
+			return -1
+		}
+		from += i
+		if startsTag(line[from:], "[endscript") {
+			return from
+		}
+	}
+}
+
+// startsTag reports whether s begins with opener and the tag name ends there.
+func startsTag(s, opener string) bool {
+	if !strings.HasPrefix(s, opener) {
+		return false
+	}
+	rest := s[len(opener):]
+	return rest == "" || rest[0] == ' ' || rest[0] == ']'
+}
+
+// openScript starts a script block after an iscript tag. Whatever follows the
+// tag on its own line is already script.
+func (sp *ScenarioParser) openScript(rest string) {
+	sp.inScript = true
+	sp.scriptLine = sp.currentLine + 1
+	sp.scriptContent = nil
+	if strings.TrimSpace(rest) != "" {
+		sp.scriptLine = sp.currentLine
+		sp.scriptContent = []string{rest}
+	}
+	if endscriptAt(rest) >= 0 {
+		sp.result.AddWarning(types.SyntaxError, sp.currentLine, 1, "[endscript] on the same line as [iscript] is read as script; the block stays open until the next endscript tag")
+	}
+}
+
+// closeScript ends the script block, adding the lines it collected as one
+// script_content element.
+func (sp *ScenarioParser) closeScript(scenario *types.ParsedScenario) {
+	if len(sp.scriptContent) > 0 {
+		content := types.NewParsedTag("script_content", sp.scriptLine)
+		content.Value = strings.Join(sp.scriptContent, "\n")
+		scenario.Elements = append(scenario.Elements, *content)
+	}
+	sp.inScript = false
+	sp.scriptContent = nil
 }
 
 // trimLine trims what kag.parser.js's $.trim does: JavaScript's \s plus the
@@ -97,15 +140,13 @@ func (sp *ScenarioParser) Parse(content string) (*types.ParsedScenario, error) {
 func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario, *types.ParseResult) {
 	sp.result = types.NewParseResult()
 	sp.labelMap = make(map[string]bool)
+	sp.inScript = false
+	sp.scriptContent = nil
 	scenario := types.NewParsedScenario()
 	sp.currentLine = 1
-	elementIndex := 0
 
 	lines := strings.Split(content, "\n")
 	inBlockComment := false
-	inScriptBlock := false
-	scriptContent := []string{}
-	scriptStartLine := 0
 
 	for lineNum, line := range lines {
 		sp.currentLine = lineNum + 1
@@ -137,40 +178,19 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			continue
 		}
 
-		// Handle script blocks
-		if inScriptBlock {
-			if endTag := sp.scriptBlockTag(line); endTag != nil && endTag.Name == "endscript" {
-				// End of script block
-				inScriptBlock = false
-
-				// Add script content if any
-				if len(scriptContent) > 0 {
-					contentTag := types.NewParsedTag("script_content", scriptStartLine+1)
-					contentTag.Value = strings.Join(scriptContent, "\n")
-					scenario.Elements = append(scenario.Elements, *contentTag)
-					elementIndex++
-				}
-
-				scenario.Elements = append(scenario.Elements, *endTag)
-				elementIndex++
-
-				scriptContent = []string{}
-				continue
-			} else {
-				// Collect script content
-				scriptContent = append(scriptContent, originalLine)
+		// Inside a script block every line is script until an endscript tag.
+		// The tag, and anything after it, is then read like any other line.
+		if sp.inScript {
+			at := endscriptAt(line)
+			if at < 0 {
+				sp.scriptContent = append(sp.scriptContent, originalLine)
 				continue
 			}
-		}
-
-		if scriptTag := sp.scriptBlockTag(line); scriptTag != nil && scriptTag.Name == "iscript" {
-			// Start of script block
-			inScriptBlock = true
-			scriptStartLine = sp.currentLine
-
-			scenario.Elements = append(scenario.Elements, *scriptTag)
-			elementIndex++
-			continue
+			if at > 0 {
+				sp.scriptContent = append(sp.scriptContent, line[:at])
+			}
+			sp.closeScript(scenario)
+			line = line[at:]
 		}
 
 		// Handle different line types
@@ -179,19 +199,12 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			tag, labelInfo := sp.parseLabelLine(line, originalLine)
 			if tag != nil {
 				tag.Line = sp.currentLine
-				scenario.Elements = append(scenario.Elements, *tag)
-
 				if labelInfo != nil {
 					labelInfo.Line = sp.currentLine
-					labelInfo.Index = elementIndex
+					labelInfo.Index = len(scenario.Elements)
 					scenario.Labels[labelInfo.LabelName] = labelInfo
 				}
-				elementIndex++
-			}
-
-			// In strict mode, stop on first error
-			if sp.options.StrictMode && sp.result.HasErrors() {
-				break
+				scenario.Elements = append(scenario.Elements, *tag)
 			}
 		} else if strings.HasPrefix(line, "#") {
 			// Character line
@@ -199,12 +212,6 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			if tag != nil {
 				tag.Line = sp.currentLine
 				scenario.Elements = append(scenario.Elements, *tag)
-				elementIndex++
-			}
-
-			// In strict mode, stop on first error
-			if sp.options.StrictMode && sp.result.HasErrors() {
-				break
 			}
 		} else if strings.HasPrefix(line, "@") {
 			// Command line shorthand: @jump storage="title.ks"
@@ -212,30 +219,27 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			if tag != nil {
 				tag.Line = sp.currentLine
 				scenario.Elements = append(scenario.Elements, *tag)
-				elementIndex++
-			}
-
-			if sp.options.StrictMode && sp.result.HasErrors() {
-				break
+				if tag.Name == "iscript" {
+					sp.openScript("")
+				}
 			}
 		} else {
 			// Text, bracketed tags, or both
-			tags := sp.parseTextLine(line, originalLine)
-			for _, tag := range tags {
+			for _, tag := range sp.parseTextLine(line, originalLine) {
 				tag.Line = sp.currentLine
 				scenario.Elements = append(scenario.Elements, *tag)
-				elementIndex++
 			}
+		}
 
-			// In strict mode, stop on first error
-			if sp.options.StrictMode && sp.result.HasErrors() {
-				break
-			}
+		// In strict mode, stop on first error
+		if sp.options.StrictMode && sp.result.HasErrors() {
+			break
 		}
 	}
 
-	// Check for unmatched script blocks
-	if inScriptBlock {
+	// A block with no endscript is an error, but what it holds is still code.
+	if sp.inScript {
+		sp.closeScript(scenario)
 		sp.result.AddError(types.UnmatchedIfError, sp.currentLine, 1, "unmatched [iscript] block - missing [endscript]")
 	}
 
@@ -342,16 +346,19 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 			text = ""
 		}
 	}
-	addTag := func(body string) {
+	// addTag reports whether the tag it added opens a script block.
+	addTag := func(body string) bool {
 		tag := sp.tagParser.scanTag(body, sp.currentLine)
 		if tag.Name == "" {
 			sp.result.AddErrorWithContext(types.MalformedTagError, sp.currentLine, tagColumn, "empty tag", originalLine)
-			return
+			return false
 		}
 		tags = append(tags, tag)
+		return tag.Name == "iscript"
 	}
 
-	for i, c := range []rune(strings.TrimPrefix(line, "_")) {
+	runes := []rune(strings.TrimPrefix(line, "_"))
+	for i, c := range runes {
 		switch {
 		case scanningTag && c == ']' && quote == 0:
 			depth--
@@ -360,7 +367,11 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 				break
 			}
 			scanningTag = false
-			addTag(tagBody)
+			if addTag(tagBody) {
+				// The rest of the line is script, not text and tags.
+				sp.openScript(string(runes[i+1:]))
+				return tags
+			}
 			tagBody = ""
 		case scanningTag:
 			switch {
@@ -399,7 +410,9 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 		} else {
 			sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagColumn, "tag is not closed on its line; the engine does not continue a tag onto the next line", originalLine)
 		}
-		addTag(tagBody)
+		if addTag(tagBody) {
+			sp.openScript("")
+		}
 	}
 	flushText()
 

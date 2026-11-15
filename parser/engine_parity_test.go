@@ -21,6 +21,8 @@ func describe(scenario *types.ParsedScenario) []string {
 		switch e.Name {
 		case "text":
 			out = append(out, "text:"+e.Value)
+		case "script_content":
+			out = append(out, "script:"+e.Value)
 		case "label":
 			out = append(out, "*"+e.Value)
 		default:
@@ -202,8 +204,8 @@ func TestEngineParity_ScriptTagsKeepParameters(t *testing.T) {
 		src  string
 		want []string
 	}{
-		{"bracketed", "[iscript cond=\"f.a\"]\nf.b = 1;\n[endscript stop=true]", []string{"iscript cond=f.a", "script_content", "endscript stop=true"}},
-		{"at-sign shorthand", "@iscript\nf.b = 1;\n@endscript stop=true", []string{"iscript", "script_content", "endscript stop=true"}},
+		{"bracketed", "[iscript cond=\"f.a\"]\nf.b = 1;\n[endscript stop=true]", []string{"iscript cond=f.a", "script:f.b = 1;", "endscript stop=true"}},
+		{"at-sign shorthand", "@iscript\nf.b = 1;\n@endscript stop=true", []string{"iscript", "script:f.b = 1;", "endscript stop=true"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -306,6 +308,59 @@ func TestEngineParity_KeepSpaceLevels(t *testing.T) {
 				t.Errorf("x = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A script block starts wherever an iscript tag is read and ends at the next
+// endscript tag, whatever else shares their lines. Missing either boundary
+// costs the rest of the file: JavaScript read as tags, or tags read as
+// JavaScript.
+func TestEngineParity_ScriptBlockBoundaries(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"tag after endscript on the same line", "[iscript]\nf.a=1;\n[endscript][jump target=*x]\nafter",
+			[]string{"iscript", "script:f.a=1;", "endscript", "jump target=*x", "text:after"}},
+		{"code before endscript on the same line", "[iscript]\nf.a = [1];[endscript]\nafter",
+			[]string{"iscript", "script:f.a = [1];", "endscript", "text:after"}},
+		{"iscript after another tag", "[cm][iscript]\nf.a = [1,2];\n[endscript]",
+			[]string{"cm", "iscript", "script:f.a = [1,2];", "endscript"}},
+		{"iscript after text", "text[iscript]\nf.a = [1,2];\n[endscript]",
+			[]string{"text:text", "iscript", "script:f.a = [1,2];", "endscript"}},
+		{"code after iscript on the same line", "[iscript] f.a = [1];\nf.b = [2];\n[endscript]",
+			[]string{"iscript", "script: f.a = [1];\nf.b = [2];", "endscript"}},
+		{"at-sign endscript with a parameter", "@iscript\nf.a = [1];\n@endscript stop=true",
+			[]string{"iscript", "script:f.a = [1];", "endscript stop=true"}},
+		{"the word endscript in the code is not the tag", "[iscript]\n// endscript\nvar s = 'endscripts';\n[endscript]",
+			[]string{"iscript", "script:// endscript\nvar s = 'endscripts';", "endscript"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := assertParse(t, tt.src, tt.want); result.HasIssues() {
+				t.Errorf("unexpected issues: %v", result.Issues)
+			}
+		})
+	}
+}
+
+// The engine reads everything after [iscript] on its line as script, an
+// [endscript] there included, so a one-line block runs on to the next
+// endscript tag. That is never what its author meant.
+func TestEngineParity_OneLineScriptBlockDoesNotCloseItself(t *testing.T) {
+	result := assertParse(t, "[iscript]f.a=1;[endscript]\nswallowed\n[endscript]",
+		[]string{"iscript", "script:f.a=1;[endscript]\nswallowed", "endscript"})
+	if result.HasErrors() || len(result.Issues) != 1 {
+		t.Errorf("issues = %v, want exactly one warning", result.Issues)
+	}
+}
+
+// A block with no endscript is an error, but the code it holds is still code.
+func TestEngineParity_UnterminatedScriptKeepsItsContent(t *testing.T) {
+	result := assertParse(t, "[iscript]\nf.a=1;", []string{"iscript", "script:f.a=1;"})
+	if !result.HasErrors() {
+		t.Error("want an error for the missing [endscript]")
 	}
 }
 
