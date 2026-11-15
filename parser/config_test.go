@@ -569,6 +569,19 @@ func TestConfigParser_QuotesInsideAValueAreNotUnmatched(t *testing.T) {
 	}
 }
 
+// A config written by TyranoBuilder can hold a bare ";=" line. The engine
+// reads it as an empty key with an empty value and carries on, so it must not
+// fail a project that runs.
+func TestConfigParser_AssignmentWithoutAKeyIsOnlyAWarning(t *testing.T) {
+	config, result := NewConfigParser(false).ParseWithResult(";projectID=sample\n;=\n;scWidth=375\n")
+	if result.HasErrors() || len(result.GetWarnings()) != 1 {
+		t.Errorf("issues = %v, want exactly one warning", result.Issues)
+	}
+	if config.Get("projectID") != "sample" || config.Get("scWidth") != "375" || config.Has("") {
+		t.Errorf("config = %v, want the two real keys and no empty key", config)
+	}
+}
+
 func TestConfigParser_AnOpeningQuoteLeftOpenIsUnmatched(t *testing.T) {
 	for _, content := range []string{`;System.title = "My Game`, `;System.title = 'My Game`} {
 		if _, result := NewConfigParser(false).ParseWithResult(content); !result.HasErrors() {

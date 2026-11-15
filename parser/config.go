@@ -113,7 +113,14 @@ func (cp *ConfigParser) parseConfigLine(line string, lineNum int, config types.C
 	value := strings.TrimSpace(line[equalsIndex+1:])
 
 	if key == "" {
-		issue := types.NewParseError(types.InvalidConfigError, lineNum, 1,
+		// The engine reads ";=" as an empty key and carries on, and
+		// TyranoBuilder writes such a line, so outside strict mode this
+		// must not fail a project that runs.
+		severity := types.Warning
+		if cp.options.StrictMode {
+			severity = types.Error
+		}
+		issue := types.NewParseIssue(types.InvalidConfigError, severity, lineNum, 1,
 			"empty key in config line")
 		issue.WithContext(originalLine)
 		cp.result.AddIssue(*issue)
