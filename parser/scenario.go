@@ -328,7 +328,7 @@ func (sp *ScenarioParser) parseLabelLine(line, originalLine string) (*types.Pars
 // the reading is kept and a warning says so.
 func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.ParsedTag {
 	var tags []*types.ParsedTag
-	var text, tagBody string
+	var text, tagBody strings.Builder
 	scanningTag := false
 	depth := 0
 	tagColumn := 0
@@ -336,11 +336,11 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 	escaped := false
 
 	flushText := func() {
-		if text != "" {
+		if text.Len() > 0 {
 			textTag := types.NewParsedTag("text", sp.currentLine)
-			textTag.Value = text
+			textTag.Value = text.String()
 			tags = append(tags, textTag)
-			text = ""
+			text.Reset()
 		}
 	}
 	// addTag reports whether the tag it added opens a script block.
@@ -360,16 +360,16 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 		case scanningTag && c == ']' && quote == 0:
 			depth--
 			if depth > 0 {
-				tagBody += string(c)
+				tagBody.WriteRune(c)
 				break
 			}
 			scanningTag = false
-			if addTag(tagBody) {
+			if addTag(tagBody.String()) {
 				// The rest of the line is script, not text and tags.
 				sp.openScript(string(runes[i+1:]))
 				return tags
 			}
-			tagBody = ""
+			tagBody.Reset()
 		case scanningTag:
 			switch {
 			case c == '[' && quote == 0:
@@ -379,9 +379,9 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 			case quote == 0 && (c == '"' || c == '\'' || c == '`'):
 				quote = c
 			}
-			tagBody += string(c)
+			tagBody.WriteRune(c)
 		case escaped:
-			text += string(c)
+			text.WriteRune(c)
 			escaped = false
 		case c == '[':
 			scanningTag = true
@@ -391,23 +391,23 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 		case c == '\\':
 			escaped = true
 		default:
-			text += string(c)
+			text.WriteRune(c)
 		}
 	}
 
 	// The line ended inside a tag.
-	if tagBody != "" {
-		if strings.HasSuffix(tagBody, "]") {
+	if body := tagBody.String(); body != "" {
+		if strings.HasSuffix(body, "]") {
 			// An open quote hid the closing bracket. The engine assumes
 			// that is what happened and drops the bracket
 			// (compensate_missing_quart); everything after the quote,
 			// later tags included, is already part of this tag's value.
-			tagBody = strings.TrimSuffix(tagBody, "]")
+			body = strings.TrimSuffix(body, "]")
 			sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagColumn, "compensated a missing quote termination in tag", originalLine)
 		} else {
 			sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagColumn, "tag is not closed on its line; the engine does not continue a tag onto the next line", originalLine)
 		}
-		if addTag(tagBody) {
+		if addTag(body) {
 			sp.openScript("")
 		}
 	}

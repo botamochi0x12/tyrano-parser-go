@@ -65,12 +65,12 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 	)
 	tag := types.NewParsedTag("", lineNum)
 	state := scanningTagName
-	var name, paramName, paramValue string
+	var name, paramName, paramValue strings.Builder
 	var endOfValue rune
 	escaped := false
 
 	makeParam := func() {
-		value := paramValue
+		value := paramValue.String()
 		if tp.keepSpaceConfig != keepSpaceAsWritten {
 			value = trimLine(value)
 		} else if trimLine(value) == "undefined" {
@@ -79,15 +79,15 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 			// own trim puts the word back.
 			value = ""
 		}
-		tag.Parameters[paramName] = value
+		tag.Parameters[paramName.String()] = value
 	}
 
 	for _, c := range body {
 		switch state {
 		case scanningTagName:
 			if c != ' ' {
-				name += string(c)
-			} else if name != "" {
+				name.WriteRune(c)
+			} else if name.Len() > 0 {
 				state = scanningParamName
 			}
 		case scanningParamName:
@@ -95,8 +95,8 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 			case c == '=':
 				state = scanningStartQuote
 			case c != ' ':
-				paramName += string(c)
-			case paramName != "":
+				paramName.WriteRune(c)
+			case paramName.Len() > 0:
 				state = scanningEqual
 			}
 		case scanningEqual:
@@ -107,8 +107,9 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 			default:
 				// A new name started before any "=": the previous
 				// parameter was a bare flag such as "*".
-				tag.Parameters[paramName] = ""
-				paramName = string(c)
+				tag.Parameters[paramName.String()] = ""
+				paramName.Reset()
+				paramName.WriteRune(c)
 				state = scanningParamName
 			}
 		case scanningStartQuote:
@@ -119,32 +120,33 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 			case ' ':
 			default:
 				endOfValue = ' '
-				paramValue = string(c)
+				paramValue.WriteRune(c)
 				state = scanningParamValue
 			}
 		case scanningParamValue:
 			switch {
 			case c == endOfValue && escaped:
 				escaped = false
-				paramValue += string(c)
+				paramValue.WriteRune(c)
 			case c == endOfValue:
 				makeParam()
-				paramName, paramValue = "", ""
+				paramName.Reset()
+				paramValue.Reset()
 				state = scanningParamName
 			case c == ' ' && endOfValue != '`' && tp.keepSpaceConfig == keepSpaceRemoveAll:
 			case escaped:
-				paramValue += string(c)
+				paramValue.WriteRune(c)
 			case c == '\\':
 				escaped = true
 			default:
-				paramValue += string(c)
+				paramValue.WriteRune(c)
 			}
 		}
 	}
-	if paramName != "" {
+	if paramName.Len() > 0 {
 		makeParam()
 	}
 
-	tag.Name = name
+	tag.Name = name.String()
 	return tag
 }

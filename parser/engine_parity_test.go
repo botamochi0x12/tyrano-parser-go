@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/botamochi0x12/tyrano-parser-go/types"
 )
@@ -381,6 +382,36 @@ func TestEngineParity_UnterminatedScriptKeepsItsContent(t *testing.T) {
 	result := assertParse(t, "[iscript]\nf.a=1;", []string{"iscript", "script:f.a=1;"})
 	if !result.HasErrors() {
 		t.Error("want an error for the missing [endscript]")
+	}
+}
+
+// A scenario is untrusted input and one line of it can be very long: an
+// embedded image, or a whole stylesheet. Reading a line has to take time in
+// proportion to its length. Built by appending a character at a time to a
+// string, each of these took over ten seconds; the limit leaves a linear
+// reader three orders of magnitude of room.
+func TestParse_VeryLongLinesAreReadInLinearTime(t *testing.T) {
+	long := strings.Repeat("あ", 200_000)
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{"text", long},
+		{"quoted parameter value", `[ptext text="` + long + `"]`},
+		{"unquoted parameter value", "[ptext text=" + long + "]"},
+		{"tag name", "[" + long + "]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			scenario, _ := NewScenarioParser().ParseWithResult(tt.src)
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Errorf("took %v", elapsed)
+			}
+			if len(scenario.Elements) != 1 {
+				t.Errorf("got %d elements, want 1", len(scenario.Elements))
+			}
+		})
 	}
 }
 
