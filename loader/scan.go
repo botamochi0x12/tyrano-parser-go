@@ -212,12 +212,31 @@ func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issue
 	if r.Label == "" || labelHost == nil || r.isDynamic("target") {
 		return
 	}
-	if _, ok := labelHost.Labels[r.Label]; !ok {
-		issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
-			fmt.Sprintf("referenced label %q not found", r.Target))
-		issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
-		issues.AddIssue(*issue)
+	checkLabel(r, labelHost, scenarios, issues)
+}
+
+// checkLabel reports a reference whose label its scenario does not define.
+//
+// A choice that names no storage is the exception. It jumps within whichever
+// scenario is waiting when the player clicks, which need not be the one that
+// drew it: a title button is often drawn just before a jump to the file that
+// waits, and a macro may wait for its own choice. For those, only a label that
+// no loaded scenario defines is certainly wrong.
+func checkLabel(r ScenarioRef, scenario *types.ParsedScenario, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
+	if _, ok := scenario.Labels[r.Label]; ok {
+		return
 	}
+	if r.Storage == "" && r.Kind == RefKindChoice {
+		for _, other := range scenarios {
+			if _, ok := other.Labels[r.Label]; ok {
+				return
+			}
+		}
+	}
+	issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
+		fmt.Sprintf("referenced label %q not found", r.Target))
+	issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
+	issues.AddIssue(*issue)
 }
 
 func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
@@ -238,12 +257,7 @@ func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario
 	if r.isDynamic("target") {
 		return
 	}
-	if _, ok := scenario.Labels[r.Label]; !ok {
-		issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
-			fmt.Sprintf("referenced label %q not found", r.Target))
-		issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
-		issues.AddIssue(*issue)
-	}
+	checkLabel(r, scenario, scenarios, issues)
 }
 
 func relativizeScenario(layout *ProjectLayout, entrypoint string) (string, error) {

@@ -86,6 +86,58 @@ func TestEngineParity_ChoiceInsideAMacroResolvesInTheCallersFile(t *testing.T) {
 	}
 }
 
+// A choice with no storage jumps within whichever scenario is waiting when the
+// player clicks it, and that is not always the one that drew it. Only a label
+// that exists nowhere is certainly wrong.
+func TestEngineParity_StoragelessChoiceMayLandInAnotherScenario(t *testing.T) {
+	tests := []struct {
+		name      string
+		files     map[string]string
+		wantError bool
+	}{
+		{
+			"drawn in one scenario, clicked while another waits",
+			map[string]string{
+				"first.ks": "[button graphic=\"start.png\" target=\"gamestart\"]\n[jump storage=\"title.ks\"]\n",
+				"title.ks": "[s]\n*gamestart\n",
+			},
+			false,
+		},
+		{
+			"drawn by a macro that waits for the click itself",
+			map[string]string{
+				"macro.ks": "[macro name=\"ask\"]\n[glink target=\"*picked\" text=\"はい\"]\n[s]\n*picked\n[endmacro]\n[return]\n",
+				"first.ks": "[call storage=\"macro.ks\"]\n[ask]\n",
+			},
+			false,
+		},
+		{
+			"label that no scenario defines",
+			map[string]string{
+				"first.ks": "[button graphic=\"start.png\" target=\"*nowhere\"]\n[s]\n",
+				"other.ks": "*elsewhere\n",
+			},
+			true,
+		},
+		{
+			"a jump runs at once, so its label must be in its own scenario",
+			map[string]string{
+				"first.ks": "[jump target=\"*elsewhere\"]\n",
+				"other.ks": "*elsewhere\n",
+			},
+			true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scan := scanOf(t, tt.files)
+			if got := scan.Issues.HasErrors(); got != tt.wantError {
+				t.Errorf("HasErrors() = %v, want %v: %v", got, tt.wantError, scan.Issues.GetErrors())
+			}
+		})
+	}
+}
+
 // The engine reads "./data/scenario/" + storage, so a storage may climb out of
 // the scenario directory. Theme plugins are reached exactly this way.
 func TestEngineParity_StorageOutsideTheScenarioDirectoryIsLoaded(t *testing.T) {
