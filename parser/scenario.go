@@ -247,40 +247,20 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 	return scenario, sp.result
 }
 
-// parseCharacterLine parses a character line (#character:expression)
-func (sp *ScenarioParser) parseCharacterLine(line, originalLine string) *types.ParsedTag {
-	// Remove the # prefix
-	content := strings.TrimPrefix(line, "#")
-	content = strings.TrimSpace(content)
+// parseCharacterLine parses a character line (#name:face) into the
+// chara_ptext tag it stands for. As in the engine, every such line is valid:
+// "#" clears the name, "#:face" has an empty name, only the first two
+// ":"-separated fields are read, and spaces around the colon stay in the
+// values.
+func (sp *ScenarioParser) parseCharacterLine(line, _ string) *types.ParsedTag {
+	parts := strings.Split(trimLine(strings.TrimPrefix(line, "#")), ":")
 
-	if content == "" {
-		tag := types.NewParsedTag("chara_ptext", sp.currentLine)
-		tag.Parameters["name"] = ""
-		tag.Parameters["face"] = ""
-		return tag
-	}
-
-	// Split by colon to separate character name and expression
-	parts := strings.SplitN(content, ":", 2)
-
-	characterName := strings.TrimSpace(parts[0])
-	expression := ""
-
-	if len(parts) > 1 {
-		expression = strings.TrimSpace(parts[1])
-	}
-
-	// Validate character name
-	if characterName == "" {
-		sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, 1, "empty character name", originalLine)
-		return nil
-	}
-
-	// Create chara_ptext tag
 	tag := types.NewParsedTag("chara_ptext", sp.currentLine)
-	tag.Parameters["name"] = characterName
-	tag.Parameters["face"] = expression
-
+	tag.Parameters["name"] = parts[0]
+	tag.Parameters["face"] = ""
+	if len(parts) > 1 {
+		tag.Parameters["face"] = parts[1]
+	}
 	return tag
 }
 

@@ -255,6 +255,28 @@ func TestEngineParity_LabelIndexCountsDuplicates(t *testing.T) {
 	}
 }
 
+func TestEngineParity_CharacterLines(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"name only", "#akane", []string{"chara_ptext face= name=akane"}},
+		{"name and face", "#akane:happy", []string{"chara_ptext face=happy name=akane"}},
+		{"clears the name", "#", []string{"chara_ptext face= name="}},
+		{"face without a name", "#:happy", []string{"chara_ptext face=happy name="}},
+		{"only the first two fields are read", "#a:b:c", []string{"chara_ptext face=b name=a"}},
+		{"spaces around the colon are kept", "# akane : happy ", []string{"chara_ptext face= happy name=akane "}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := assertParse(t, tt.src, tt.want); result.HasIssues() {
+				t.Errorf("unexpected issues: %v", result.Issues)
+			}
+		})
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)
