@@ -69,6 +69,7 @@ var refTags = map[string]string{
 	"button":    RefKindChoice,
 	"clickable": RefKindChoice,
 	"plugin":    RefKindFlow,
+	"sleepgame": RefKindFlow,
 }
 
 // ExtractRefs returns the references a scenario makes, without expanding macro

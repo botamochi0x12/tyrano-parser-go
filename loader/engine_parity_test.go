@@ -206,6 +206,34 @@ func TestEngineParity_PluginTagCallsThePluginsScenario(t *testing.T) {
 	}
 }
 
+// [sleepgame] parks the game and moves to another scenario, usually a menu or
+// a config screen that nothing else names. Without it an entrypoint scan never
+// reaches that scenario.
+func TestEngineParity_SleepgameMovesToItsStorage(t *testing.T) {
+	tmp := t.TempDir()
+	scn := filepath.Join(tmp, "data", "scenario")
+	writeFile(t, filepath.Join(scn, "first.ks"), "[sleepgame storage=\"menu.ks\" target=\"*open\"]\n[sleepgame storage=\"gone.ks\"]\n[s]\n")
+	writeFile(t, filepath.Join(scn, "menu.ks"), "*open\n[awakegame]\n")
+	layout, err := LayoutFrom(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := ResolveFrom(layout, parser.NewDefaultTyranoParser(), "first.ks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := scan.Scenarios["menu.ks"]; !ok {
+		t.Errorf("menu.ks was not reached: %v", keysOf(scan.Scenarios))
+	}
+	if len(scan.Refs) != 2 || scan.Refs[0].Tag != "sleepgame" || scan.Refs[0].Kind != RefKindFlow {
+		t.Errorf("refs = %+v, want two sleepgame flow refs", scan.Refs)
+	}
+	errs := scan.Issues.GetErrors()
+	if len(errs) != 1 || errs[0].Type != types.MissingStorageError {
+		t.Errorf("errors = %v, want one MissingStorageError for gone.ks", errs)
+	}
+}
+
 func TestEngineParity_MissingPluginIsReported(t *testing.T) {
 	scan := scanOf(t, map[string]string{"first.ks": "[plugin name=\"gone\"]\n"})
 	errs := scan.Issues.GetErrors()
