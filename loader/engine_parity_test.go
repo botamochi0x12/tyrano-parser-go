@@ -84,6 +84,54 @@ func TestEngineParity_ChoiceInsideAMacroResolvesInTheCallersFile(t *testing.T) {
 	}
 }
 
+// The engine reads "./data/scenario/" + storage, so a storage may climb out of
+// the scenario directory. Theme plugins are reached exactly this way.
+func TestEngineParity_StorageOutsideTheScenarioDirectoryIsLoaded(t *testing.T) {
+	const config = "../others/plugin/theme/config.ks"
+	scan := scanOf(t, map[string]string{
+		"first.ks": "[button storage=\"" + config + "\" target=\"*start\"]\n[button storage=\"" + config + "\" target=\"*typo\"]\n[s]\n",
+		config:     "*start\n[jump storage=\"first.ks\"]\n",
+	})
+	if _, ok := scan.Scenarios[config]; !ok {
+		t.Fatalf("%s was not loaded: %v", config, keysOf(scan.Scenarios))
+	}
+	errs := scan.Issues.GetErrors()
+	if len(errs) != 1 || errs[0].Type != types.MissingLabelError {
+		t.Errorf("errors = %v, want only the missing *typo label", errs)
+	}
+}
+
+// A project is untrusted input: a storage must not make a scan read a file
+// outside the project it was pointed at.
+func TestScanProject_DoesNotFollowAStorageOutOfTheProject(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "project")
+	writeFile(t, filepath.Join(tmp, "outside.ks"), "*secret\n")
+	writeFile(t, filepath.Join(root, "data", "scenario", "first.ks"), "[jump storage=\"../../../outside.ks\"]\n")
+	layout, err := LayoutFrom(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() (*types.ProjectScan, error){
+		"ScanProject": func() (*types.ProjectScan, error) { return ScanProject(layout, parser.NewDefaultTyranoParser()) },
+		"ResolveFrom": func() (*types.ProjectScan, error) {
+			return ResolveFrom(layout, parser.NewDefaultTyranoParser(), "first.ks")
+		},
+	} {
+		scan, err := run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(scan.Scenarios) != 1 {
+			t.Errorf("%s: scenarios = %v, want only first.ks", name, keysOf(scan.Scenarios))
+		}
+		errs := scan.Issues.GetErrors()
+		if len(errs) != 1 || errs[0].Type != types.MissingStorageError {
+			t.Errorf("%s: errors = %v, want one MissingStorageError", name, errs)
+		}
+	}
+}
+
 // A target that names no label sends the scenario to the top of the file.
 func TestEngineParity_BareAsteriskTargetIsTheTopOfTheFile(t *testing.T) {
 	scan := scanOf(t, map[string]string{

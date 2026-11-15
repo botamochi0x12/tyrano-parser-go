@@ -29,6 +29,26 @@ func ScanProject(layout *ProjectLayout, tp *parser.TyranoParser) (*types.Project
 	scan.Scenarios = scenarios
 	scan.Issues.Merge(walkResult)
 
+	// A storage can point outside data/scenario, where the walk never looks,
+	// so load what the references name until no new file turns up.
+	tried := map[string]bool{}
+	for rel := range scenarios {
+		tried[rel] = true
+	}
+	for {
+		next := unvisitedStorages(extractProjectRefs(scenarios, collectProjectMacros(scenarios)), tried)
+		if len(next) == 0 {
+			break
+		}
+		for _, storage := range next {
+			tried[storage] = true
+			if scenario, result, ok := loadStorage(layout, tp, storage); ok {
+				scenarios[storage] = scenario
+				scan.Issues.Merge(result)
+			}
+		}
+	}
+
 	allRefs := extractProjectRefs(scenarios, collectProjectMacros(scenarios))
 	for _, r := range allRefs {
 		resolveRef(r, scenarios, scan.Issues)
@@ -68,8 +88,8 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 				continue
 			}
 			visited[rel] = true
-			scenario, result, loadErr := LoadScenarioFile(filepath.Join(layout.ScenarioDir, filepath.FromSlash(rel)), tp)
-			if loadErr != nil {
+			scenario, result, ok := loadStorage(layout, tp, rel)
+			if !ok {
 				issue := types.NewParseError(types.MissingStorageError, 0, 0,
 					fmt.Sprintf("referenced storage %q not found", rel))
 				issue.WithContext("entrypoint or call chain")
@@ -97,6 +117,20 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 	}
 	scan.Refs = refRecords(allRefs)
 	return scan, nil
+}
+
+// loadStorage parses the scenario a storage names, and reports whether there
+// was one to parse. The engine reads "./data/scenario/" + storage, so a path
+// such as "../others/plugin/theme/config.ks" is an ordinary storage. One that
+// climbs out of the project is treated as missing: a project is untrusted
+// input and must not steer a scan to files beside it.
+func loadStorage(layout *ProjectLayout, tp *parser.TyranoParser, storage string) (*types.ParsedScenario, *types.ParseResult, bool) {
+	path := filepath.Join(layout.ScenarioDir, filepath.FromSlash(storage))
+	if rel, err := filepath.Rel(layout.Root, path); err != nil || startsWithDotDot(rel) {
+		return nil, nil, false
+	}
+	scenario, result, err := LoadScenarioFile(path, tp)
+	return scenario, result, err == nil
 }
 
 // collectProjectMacros merges every scenario's macro definitions. Files are
