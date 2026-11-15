@@ -214,6 +214,26 @@ func TestEngineParity_ScriptTagsKeepParameters(t *testing.T) {
 	}
 }
 
+// After "@" the engine skips half-width spaces only, exactly as it does after
+// "[". A tab or full-width space there is part of the tag name, which makes
+// the tag one the engine does not know.
+func TestEngineParity_AtSignTagName(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"half-width space after the at-sign", "@ jump target=*x", []string{"jump target=*x"}},
+		{"full-width space after the at-sign", "@　jump target=*x", []string{"　jump target=*x"}},
+		{"tab after the at-sign", "@\tjump target=*x", []string{"\tjump target=*x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertParse(t, tt.src, tt.want)
+		})
+	}
+}
+
 func TestEngineParity_Labels(t *testing.T) {
 	tests := []struct {
 		name       string

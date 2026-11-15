@@ -270,14 +270,11 @@ func (sp *ScenarioParser) parseCharacterLine(line, _ string) *types.ParsedTag {
 
 // parseCommandLine parses TyranoScript @tag shorthand as an ordinary tag.
 func (sp *ScenarioParser) parseCommandLine(line, originalLine string) *types.ParsedTag {
-	content := strings.TrimSpace(strings.TrimPrefix(line, "@"))
-	if content == "" {
+	// Everything after the "@" is the tag body, read like the inside of a
+	// bracketed tag: nothing is trimmed first.
+	tag := sp.tagParser.scanTag(strings.TrimPrefix(line, "@"), sp.currentLine)
+	if tag.Name == "" {
 		sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, 1, "empty command tag", originalLine)
-		return nil
-	}
-	tag, err := sp.tagParser.ParseTag("["+content+"]", sp.currentLine)
-	if err != nil {
-		sp.result.AddErrorWithContext(types.MalformedTagError, sp.currentLine, 1, err.Error(), originalLine)
 		return nil
 	}
 	return tag
