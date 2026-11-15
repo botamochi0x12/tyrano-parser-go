@@ -214,6 +214,53 @@ func TestEngineParity_MissingPluginIsReported(t *testing.T) {
 	}
 }
 
+// A storage written in another letter case than the file opens on Windows,
+// where these games are built, and fails wherever names are case-sensitive.
+// That is worth a warning, not the error a missing file gets.
+func TestScanProject_StorageInAnotherLetterCaseIsAWarning(t *testing.T) {
+	tmp := t.TempDir()
+	scn := filepath.Join(tmp, "data", "scenario")
+	writeFile(t, filepath.Join(scn, "first.ks"), "[call storage=\"system/_cg.ks\" target=\"*top\"]\n[call storage=\"system/_cg.ks\" target=\"*typo\"]\n")
+	writeFile(t, filepath.Join(scn, "system", "_CG.ks"), "*top\n[return]\n")
+	layout, err := LayoutFrom(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() (*types.ProjectScan, error){
+		"ScanProject": func() (*types.ProjectScan, error) { return ScanProject(layout, parser.NewDefaultTyranoParser()) },
+		"ResolveFrom": func() (*types.ProjectScan, error) {
+			return ResolveFrom(layout, parser.NewDefaultTyranoParser(), "first.ks")
+		},
+	} {
+		scan, err := run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(scan.Scenarios) != 2 {
+			t.Errorf("%s: scenarios = %v, want the two files once each", name, keysOf(scan.Scenarios))
+		}
+		errs := scan.Issues.GetErrors()
+		if len(errs) != 1 || errs[0].Type != types.MissingLabelError {
+			t.Errorf("%s: errors = %v, want only the missing *typo label", name, errs)
+		}
+		warnings := scan.Issues.GetWarnings()
+		if len(warnings) != 2 || warnings[0].Type != types.MissingStorageError {
+			t.Errorf("%s: warnings = %v, want one letter-case warning per reference", name, warnings)
+		}
+	}
+}
+
+// "./second.ks" and "second.ks" are the same file.
+func TestScanProject_StorageWithADotSegmentIsTheSameFile(t *testing.T) {
+	scan := scanOf(t, map[string]string{
+		"first.ks":  "[jump storage=\"./second.ks\" target=\"*top\"]\n",
+		"second.ks": "*top\n",
+	})
+	if scan.Issues.HasIssues() || len(scan.Scenarios) != 2 {
+		t.Errorf("issues = %v, scenarios = %v; want none and the two files once each", scan.Issues.Issues, keysOf(scan.Scenarios))
+	}
+}
+
 // A project is untrusted input: a storage must not make a scan read a file
 // outside the project it was pointed at.
 func TestScanProject_DoesNotFollowAStorageOutOfTheProject(t *testing.T) {
