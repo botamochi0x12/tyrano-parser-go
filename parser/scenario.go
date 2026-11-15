@@ -299,50 +299,35 @@ func (sp *ScenarioParser) parseCommandLine(line, originalLine string) *types.Par
 	return tag
 }
 
-// parseLabelLine parses a label line (*label|description)
+// parseLabelLine parses a label line (*label|description). Like the engine it
+// always yields a label element: a bare "*" is a label with an empty name, and
+// a duplicate stays in the element list while the first definition keeps the
+// name. The returned LabelInfo is nil when the name is already taken. Only the
+// first two "|"-separated fields are read.
 func (sp *ScenarioParser) parseLabelLine(line, originalLine string) (*types.ParsedTag, *types.LabelInfo) {
-	// Remove the * prefix
-	content := strings.TrimPrefix(line, "*")
-	content = strings.TrimSpace(content)
-
-	if content == "" {
-		sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, 1, "empty label name", originalLine)
-		return nil, nil
-	}
-
-	// Split by pipe to separate label name and description
-	parts := strings.SplitN(content, "|", 2)
-
-	labelName := strings.TrimSpace(parts[0])
+	parts := strings.Split(strings.TrimPrefix(line, "*"), "|")
+	labelName := trimLine(parts[0])
 	description := ""
-
 	if len(parts) > 1 {
-		description = strings.TrimSpace(parts[1])
+		description = trimLine(parts[1])
 	}
 
-	// Validate label name
-	if labelName == "" {
-		sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, 1, "empty label name", originalLine)
-		return nil, nil
-	}
-
-	// Check for duplicate labels
-	if sp.labelMap[labelName] {
-		sp.result.AddErrorWithContext(types.DuplicateLabelError, sp.currentLine, 1, "duplicate label '"+labelName+"'", originalLine)
-		return nil, nil
-	}
-
-	// Mark label as seen
-	sp.labelMap[labelName] = true
-
-	// Create label tag
 	tag := types.NewParsedTag("label", sp.currentLine)
 	tag.Value = labelName
 
-	// Create label info
-	labelInfo := types.NewLabelInfo(labelName, sp.currentLine, 0, description)
+	if sp.labelMap[labelName] {
+		// A repeated empty name was already reported as empty.
+		if labelName != "" {
+			sp.result.AddErrorWithContext(types.DuplicateLabelError, sp.currentLine, 1, "duplicate label '"+labelName+"'", originalLine)
+		}
+		return tag, nil
+	}
+	if labelName == "" {
+		sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, 1, "empty label name", originalLine)
+	}
+	sp.labelMap[labelName] = true
 
-	return tag, labelInfo
+	return tag, types.NewLabelInfo(labelName, sp.currentLine, 0, description)
 }
 
 // parseTextLine splits a line into text and bracketed tags. It is a port of

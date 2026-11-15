@@ -212,6 +212,49 @@ func TestEngineParity_ScriptTagsKeepParameters(t *testing.T) {
 	}
 }
 
+func TestEngineParity_Labels(t *testing.T) {
+	tests := []struct {
+		name       string
+		src        string
+		want       []string
+		wantLabels map[string]string // label name -> description
+		wantErrors bool
+	}{
+		{"bare asterisk is a label with an empty name", "*\ntext", []string{"*", "text:text"}, map[string]string{"": ""}, false},
+		{"empty name with a description", "*|desc", []string{"*"}, map[string]string{"": "desc"}, false},
+		{"repeated bare asterisks all stay", "*\n*\n*", []string{"*", "*", "*"}, map[string]string{"": ""}, false},
+		{"only the first two fields are read", "*a|b|c", []string{"*a"}, map[string]string{"a": "b"}, false},
+		{"duplicate stays in the element list, first definition wins", "*a|first\n*a|second", []string{"*a", "*a"}, map[string]string{"a": "first"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scenario, result := NewScenarioParser().ParseWithResult(tt.src)
+			if got := describe(scenario); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("elements = %q, want %q", got, tt.want)
+			}
+			gotLabels := map[string]string{}
+			for name, info := range scenario.Labels {
+				gotLabels[name] = info.Value
+			}
+			if !reflect.DeepEqual(gotLabels, tt.wantLabels) {
+				t.Errorf("labels = %q, want %q", gotLabels, tt.wantLabels)
+			}
+			if result.HasErrors() != tt.wantErrors {
+				t.Errorf("HasErrors() = %v, want %v: %v", result.HasErrors(), tt.wantErrors, result.Issues)
+			}
+		})
+	}
+}
+
+// The index of a label is its position in the element list, so it has to
+// count a duplicate label that came before it.
+func TestEngineParity_LabelIndexCountsDuplicates(t *testing.T) {
+	scenario, _ := NewScenarioParser().ParseWithResult("*a\n*a\n*b")
+	if got := scenario.Labels["b"].Index; got != 2 {
+		t.Errorf("index of b = %d, want 2", got)
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)

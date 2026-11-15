@@ -172,8 +172,8 @@ func TestTyranoParser_StrictMode(t *testing.T) {
 		EnableWarnings: true,
 	})
 
-	// Test scenario with errors
-	invalidScenario := "*\n#\n[invalid_tag"
+	// Test scenario with errors: a duplicate label and an empty tag
+	invalidScenario := "*start\n*start\n[]"
 
 	// Strict mode should return error
 	_, err := strictParser.ParseScenario(invalidScenario)
@@ -263,23 +263,24 @@ func TestTyranoParser_ErrorCollection(t *testing.T) {
 		t.Error("Should have collected multiple errors")
 	}
 
-	// Check for specific error types
-	hasEmptyLabelError := false
+	// Check for specific issue types. The engine accepts a bare "*" as a
+	// label with an empty name, so that one is a warning, not an error.
+	hasEmptyLabelWarning := false
 	hasDuplicateLabelError := false
 
+	for _, warning := range result.GetWarnings() {
+		if strings.Contains(warning.Message, "empty label") {
+			hasEmptyLabelWarning = true
+		}
+	}
 	for _, err := range errors {
-		switch err.Type {
-		case types.SyntaxError:
-			if strings.Contains(err.Message, "empty label") {
-				hasEmptyLabelError = true
-			}
-		case types.DuplicateLabelError:
+		if err.Type == types.DuplicateLabelError {
 			hasDuplicateLabelError = true
 		}
 	}
 
-	if !hasEmptyLabelError {
-		t.Error("Should have detected empty label error")
+	if !hasEmptyLabelWarning {
+		t.Error("Should have warned about the empty label")
 	}
 	if !hasDuplicateLabelError {
 		t.Error("Should have detected duplicate label error")
