@@ -415,6 +415,22 @@ func TestParse_VeryLongLinesAreReadInLinearTime(t *testing.T) {
 	}
 }
 
+// The engine marks narration so that a line starting with "&" or "%" is shown
+// as written instead of being evaluated. A text tag written by hand has no
+// such mark, and that is the only way to tell the two apart.
+func TestEngineParity_NarrationIsMarkedEntityDisabled(t *testing.T) {
+	scenario, _ := NewScenarioParser().ParseWithResult("&f.name と書いた[l]\n@text val=\"&f.name\"")
+	if len(scenario.Elements) != 3 {
+		t.Fatalf("got %d elements, want narration, l, text tag", len(scenario.Elements))
+	}
+	if narration := scenario.Elements[0]; narration.Name != "text" || !narration.IsEntityDisabled {
+		t.Errorf("narration = %+v, want a text element with IsEntityDisabled", narration)
+	}
+	if tag := scenario.Elements[2]; tag.Name != "text" || tag.IsEntityDisabled {
+		t.Errorf("text tag = %+v, want a text tag without IsEntityDisabled", tag)
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)

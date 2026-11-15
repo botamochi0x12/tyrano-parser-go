@@ -339,6 +339,7 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 		if text.Len() > 0 {
 			textTag := types.NewParsedTag("text", sp.currentLine)
 			textTag.Value = text.String()
+			textTag.IsEntityDisabled = true
 			tags = append(tags, textTag)
 			text.Reset()
 		}
