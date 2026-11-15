@@ -2,6 +2,7 @@ package parser
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/botamochi0x12/tyrano-parser-go/types"
 )
@@ -76,6 +77,17 @@ func scriptBlockTagName(trimmedLine string) string {
 	return fields[0]
 }
 
+// trimLine trims what kag.parser.js's $.trim does: JavaScript's \s plus the
+// byte order mark. Go's unicode.IsSpace differs in exactly two characters — it
+// has U+0085 and lacks U+FEFF — and the missing BOM is the one that matters: a
+// file saved with one would otherwise open with a text element instead of its
+// first label, comment, or tag.
+func trimLine(line string) string {
+	return strings.TrimFunc(line, func(r rune) bool {
+		return r == 0xFEFF || (r != 0x85 && unicode.IsSpace(r))
+	})
+}
+
 // Parse parses scenario content and returns a ParsedScenario
 func (sp *ScenarioParser) Parse(content string) (*types.ParsedScenario, error) {
 	scenario, result := sp.ParseWithResult(content)
@@ -104,7 +116,7 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 	for lineNum, line := range lines {
 		sp.currentLine = lineNum + 1
 		originalLine := line
-		line = strings.TrimSpace(line)
+		line = trimLine(line)
 
 		// Skip empty lines
 		if line == "" {
