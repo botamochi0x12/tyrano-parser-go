@@ -103,6 +103,28 @@ func TestEngineParity_PassAllAsteriskCarriesTheMacroArguments(t *testing.T) {
 	}
 }
 
+// The engine evaluates a macro call's own parameters before the macro runs, so
+// "&f.next" handed to a macro is a runtime value inside it. Read as the name of
+// a file, it was reported as a scenario that does not exist.
+func TestEngineParity_RuntimeArgumentStaysRuntimeInsideTheMacro(t *testing.T) {
+	scan := scanOf(t, map[string]string{
+		"first.ks": "[macro name=\"go\"]\n[jump storage=%storage target=&mp.target]\n[endmacro]\n" +
+			"[macro name=\"outer\"]\n[go storage=%storage target=%target]\n[endmacro]\n" +
+			"[go storage=&f.next target=&f.label]\n[outer storage=&f.next target=&f.label]\n",
+	})
+	if scan.Issues.HasErrors() {
+		t.Errorf("unexpected errors: %v", scan.Issues.GetErrors())
+	}
+	if len(scan.Refs) != 2 {
+		t.Fatalf("got %d refs, want 2", len(scan.Refs))
+	}
+	for _, r := range scan.Refs {
+		if r.Resolved || !reflect.DeepEqual(r.Dynamic, []string{"storage", "target"}) {
+			t.Errorf("ref = %+v, want storage and target both dynamic", r)
+		}
+	}
+}
+
 // A choice with no storage jumps within whichever scenario is waiting when the
 // player clicks it, and that is not always the one that drew it. Only a label
 // that exists nowhere is certainly wrong.

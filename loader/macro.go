@@ -56,7 +56,7 @@ func bindMacroValue(value string, args map[string]string) (string, bool) {
 	case strings.HasPrefix(trimmed, "%"):
 		name, fallback, hasFallback := strings.Cut(trimmed[1:], "|")
 		if bound, ok := args[name]; ok {
-			return bound, true
+			return bound, !isRuntimeValue(bound)
 		}
 		if hasFallback {
 			return fallback, true
@@ -64,7 +64,7 @@ func bindMacroValue(value string, args map[string]string) (string, bool) {
 		return value, false
 	case strings.HasPrefix(trimmed, "&mp."):
 		if bound, ok := args[trimmed[len("&mp."):]]; ok {
-			return bound, true
+			return bound, !isRuntimeValue(bound)
 		}
 		return value, false
 	case strings.HasPrefix(trimmed, "&"):
@@ -114,4 +114,12 @@ func isMacroNameRune(r rune) bool {
 		(r >= 'a' && r <= 'z') ||
 		(r >= 'A' && r <= 'Z') ||
 		(r >= '0' && r <= '9')
+}
+
+// isRuntimeValue reports whether a macro argument is only known when the game
+// runs: the engine evaluates a call site's "&expression" before the macro
+// starts, and an outer placeholder nobody bound is no value either.
+func isRuntimeValue(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, "%")
 }
