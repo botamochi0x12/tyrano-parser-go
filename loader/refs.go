@@ -68,6 +68,7 @@ var refTags = map[string]string{
 	"glink":     RefKindChoice,
 	"button":    RefKindChoice,
 	"clickable": RefKindChoice,
+	"plugin":    RefKindFlow,
 }
 
 // ExtractRefs returns the references a scenario makes, without expanding macro
@@ -182,6 +183,15 @@ func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e 
 	args := e.args
 	storage, storageOK := bindMacroValue(tag.Parameters["storage"], args)
 	target, targetOK := bindMacroValue(tag.Parameters["target"], args)
+	if tag.Name == "plugin" {
+		// The engine rewrites [plugin name=x storage=y] into a call to
+		// ../others/plugin/x/y, with init.ks when no storage is given.
+		name, nameOK := bindMacroValue(tag.Parameters["name"], args)
+		if storage == "" {
+			storage = "init.ks"
+		}
+		storage, storageOK = "../others/plugin/"+name+"/"+storage, storageOK && nameOK
+	}
 	if storage == "" && target == "" {
 		return ScenarioRef{}, false
 	}

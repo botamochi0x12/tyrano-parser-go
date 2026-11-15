@@ -2,6 +2,8 @@ package loader
 
 import (
 	"path/filepath"
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/botamochi0x12/tyrano-parser-go/parser"
@@ -98,6 +100,49 @@ func TestEngineParity_StorageOutsideTheScenarioDirectoryIsLoaded(t *testing.T) {
 	errs := scan.Issues.GetErrors()
 	if len(errs) != 1 || errs[0].Type != types.MissingLabelError {
 		t.Errorf("errors = %v, want only the missing *typo label", errs)
+	}
+}
+
+// [plugin name=x] is a call into ../others/plugin/x/init.ks. Following it is
+// what makes a plugin's macros known, and so the choices built with them.
+func TestEngineParity_PluginTagCallsThePluginsScenario(t *testing.T) {
+	scan := scanOf(t, map[string]string{
+		"first.ks":                        "[plugin name=\"sel\"]\n[plugin name=\"extra\" storage=\"setup.ks\"]\n[sel target=\"*yes\" text=\"はい\"]\n[s]\n*yes\n",
+		"../others/plugin/sel/init.ks":    "[macro name=\"sel\"]\n[glink target=%target text=%text]\n[endmacro]\n[return]\n",
+		"../others/plugin/extra/setup.ks": "[return]\n",
+		"../others/plugin/unused/init.ks": "[return]\n",
+	})
+	if scan.Issues.HasErrors() {
+		t.Errorf("unexpected errors: %v", scan.Issues.GetErrors())
+	}
+	want := []string{"../others/plugin/extra/setup.ks", "../others/plugin/sel/init.ks", "first.ks"}
+	got := keysOf(scan.Scenarios)
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("scenarios = %v, want %v", got, want)
+	}
+	var plugins, choices []string
+	for _, r := range scan.Refs {
+		switch r.Tag {
+		case "plugin":
+			plugins = append(plugins, r.Kind+" "+r.Storage)
+		case "glink":
+			choices = append(choices, r.Macro+" "+r.Target+" "+r.Text)
+		}
+	}
+	if want := []string{"flow ../others/plugin/sel/init.ks", "flow ../others/plugin/extra/setup.ks"}; !reflect.DeepEqual(plugins, want) {
+		t.Errorf("plugin refs = %v, want %v", plugins, want)
+	}
+	if want := []string{"sel *yes はい"}; !reflect.DeepEqual(choices, want) {
+		t.Errorf("choices = %v, want %v", choices, want)
+	}
+}
+
+func TestEngineParity_MissingPluginIsReported(t *testing.T) {
+	scan := scanOf(t, map[string]string{"first.ks": "[plugin name=\"gone\"]\n"})
+	errs := scan.Issues.GetErrors()
+	if len(errs) != 1 || errs[0].Type != types.MissingStorageError {
+		t.Errorf("errors = %v, want one MissingStorageError", errs)
 	}
 }
 
