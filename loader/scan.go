@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/botamochi0x12/tyrano-parser-go/parser"
 	"github.com/botamochi0x12/tyrano-parser-go/types"
@@ -173,7 +174,8 @@ func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issue
 	} else {
 		labelHost = scenarios[r.From]
 	}
-	if r.Target == "" || labelHost == nil || r.isDynamic("target") {
+	// A target naming no label ("*", or none) is the top of the file.
+	if r.Label == "" || labelHost == nil || r.isDynamic("target") {
 		return
 	}
 	if _, ok := labelHost.Labels[r.Label]; !ok {
@@ -185,7 +187,7 @@ func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issue
 }
 
 func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
-	if r.Target == "" {
+	if r.Label == "" {
 		return
 	}
 	host := r.From
@@ -233,8 +235,16 @@ func startsWithDotDot(p string) bool {
 	return p == ".." || strings.HasPrefix(filepath.ToSlash(p), "../")
 }
 
+// trimTarget returns the label name the engine looks up for a target. Its
+// nextOrderWithLabel drops the first character of a target that has an
+// asterisk anywhere in it, then removes one more asterisk, so "*end", "end"
+// and "**end" all name the label "end".
 func trimTarget(target string) string {
-	return strings.TrimPrefix(target, "*")
+	if strings.Contains(target, "*") {
+		_, size := utf8.DecodeRuneInString(target)
+		target = target[size:]
+	}
+	return strings.Replace(target, "*", "", 1)
 }
 
 func refRecords(refs []ScenarioRef) []types.ScenarioRefRecord {
