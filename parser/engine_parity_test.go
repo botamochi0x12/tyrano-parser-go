@@ -277,6 +277,38 @@ func TestEngineParity_CharacterLines(t *testing.T) {
 	}
 }
 
+// A project's Config.tjs sets KeepSpaceInParameterValue to 1, 2 or 3, and the
+// engine reads every parameter value in that project accordingly.
+func TestEngineParity_KeepSpaceLevels(t *testing.T) {
+	tests := []struct {
+		name  string
+		level string
+		tag   string
+		want  string
+	}{
+		{"1 removes every half-width space", "1", `[a x="f.close = 'iori'"]`, "f.close='iori'"},
+		{"1 leaves full-width spaces inside", "1", `[a x="　全角 space　"]`, "全角space"},
+		{"1 spares a backquoted value, then trims it", "1", "[a x=` f.a = 1 `]", "f.a = 1"},
+		{"1 spares an escaped space ending an unquoted value", "1", `[a x=c\ d]`, "c d"},
+		{"2 trims both ends", "2", `[a x=" f.a = 1 "]`, "f.a = 1"},
+		{"3 keeps the value as written", "3", `[a x=" f.a = 1 "]`, " f.a = 1 "},
+		{"3 turns the word undefined into an empty value", "3", `[a x=" undefined "]`, ""},
+		{"2 keeps the word undefined", "2", `[a x=" undefined "]`, "undefined"},
+		{"a project without the setting trims both ends", "", `[a x=" f.a = 1 "]`, "f.a = 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tag, err := NewTagParser(tt.level).ParseTag(tt.tag, 1)
+			if err != nil {
+				t.Fatalf("ParseTag(%q) error: %v", tt.tag, err)
+			}
+			if got := tag.Parameters["x"]; got != tt.want {
+				t.Errorf("x = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)

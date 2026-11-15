@@ -383,13 +383,13 @@ func TestTagParser_ParseTag_KeepSpaceInParameterValue(t *testing.T) {
 		},
 		{
 			name:            "keep space enabled",
-			keepSpaceConfig: "true",
+			keepSpaceConfig: "3",
 			tagStr:          "[text value=\" hello world \"]",
 			expected:        " hello world ",
 		},
 		{
 			name:            "keep space with tabs",
-			keepSpaceConfig: "true",
+			keepSpaceConfig: "3",
 			tagStr:          "[text value=\"\thello\tworld\t\"]",
 			expected:        "\thello\tworld\t",
 		},
@@ -462,4 +462,3 @@ func TestTagParser_ParseTag_MalformedTags(t *testing.T) {
 		})
 	}
 }
-

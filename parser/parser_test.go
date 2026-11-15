@@ -40,8 +40,8 @@ func TestNewDefaultTyranoParser(t *testing.T) {
 		t.Fatal("NewDefaultTyranoParser() returned nil")
 	}
 
-	if parser.options.KeepSpaceInParameterValue != "false" {
-		t.Errorf("NewDefaultTyranoParser().options.KeepSpaceInParameterValue = %v, want false", parser.options.KeepSpaceInParameterValue)
+	if parser.options.KeepSpaceInParameterValue != "2" {
+		t.Errorf("NewDefaultTyranoParser().options.KeepSpaceInParameterValue = %v, want 2", parser.options.KeepSpaceInParameterValue)
 	}
 
 	if parser.options.StrictMode != false {

@@ -7,12 +7,21 @@ import (
 	"github.com/botamochi0x12/tyrano-parser-go/types"
 )
 
+// The values a project's Config.tjs gives KeepSpaceInParameterValue. Any other
+// value, including a missing setting, reads like keepSpaceTrimEnds.
+const (
+	keepSpaceRemoveAll = "1" // drop every half-width space, unless the value is backquoted
+	keepSpaceTrimEnds  = "2" // trim both ends
+	keepSpaceAsWritten = "3" // keep the value as written
+)
+
 // TagParser handles parsing of individual tags and their parameters
 type TagParser struct {
 	keepSpaceConfig string
 }
 
-// NewTagParser creates a new TagParser
+// NewTagParser creates a new TagParser. keepSpaceConfig is the project's
+// KeepSpaceInParameterValue setting: "1", "2" or "3".
 func NewTagParser(keepSpaceConfig string) *TagParser {
 	return &TagParser{
 		keepSpaceConfig: keepSpaceConfig,
@@ -62,8 +71,13 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 
 	makeParam := func() {
 		value := paramValue
-		if tp.keepSpaceConfig != "true" {
+		if tp.keepSpaceConfig != keepSpaceAsWritten {
 			value = trimLine(value)
+		} else if trimLine(value) == "undefined" {
+			// An unbound macro argument arrives as this word. The engine
+			// only manages to blank it at this level: at the others its
+			// own trim puts the word back.
+			value = ""
 		}
 		tag.Parameters[paramName] = value
 	}
@@ -117,6 +131,7 @@ func (tp *TagParser) scanTag(body string, lineNum int) *types.ParsedTag {
 				makeParam()
 				paramName, paramValue = "", ""
 				state = scanningParamName
+			case c == ' ' && endOfValue != '`' && tp.keepSpaceConfig == keepSpaceRemoveAll:
 			case escaped:
 				paramValue += string(c)
 			case c == '\\':

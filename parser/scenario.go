@@ -20,9 +20,9 @@ type ScenarioParser struct {
 func NewScenarioParser() *ScenarioParser {
 	return &ScenarioParser{
 		currentLine: 1,
-		tagParser:   NewTagParser("false"),
+		tagParser:   NewTagParser(keepSpaceTrimEnds),
 		options: ParserOptions{
-			KeepSpaceInParameterValue: "false",
+			KeepSpaceInParameterValue: keepSpaceTrimEnds,
 			StrictMode:                false,
 			EnableWarnings:            true,
 		},
