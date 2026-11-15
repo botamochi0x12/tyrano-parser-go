@@ -123,22 +123,19 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			continue
 		}
 
-		// Handle block comments
+		// A block comment opens and closes only on a line that is exactly
+		// the delimiter, as in kag.parser.js. "/* note */" and "/* note" are
+		// content: [html] and [iscript] bodies are full of such lines.
 		if inBlockComment {
-			if strings.Contains(line, "*/") {
+			if line == "*/" {
 				inBlockComment = false
 			}
 			continue
 		}
 
-		if strings.HasPrefix(line, "/*") {
+		if line == "/*" {
 			inBlockComment = true
-			if !strings.Contains(line, "*/") {
-				continue
-			} else {
-				inBlockComment = false
-				continue
-			}
+			continue
 		}
 
 		// Skip single line comments

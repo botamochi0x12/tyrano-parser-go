@@ -68,3 +68,36 @@ func TestEngineParity_ByteOrderMark(t *testing.T) {
 		})
 	}
 }
+
+// Only a line that is exactly "/*" opens a block comment and only a line that
+// is exactly "*/" closes it. Anything else is ordinary content, which is how
+// CSS and JavaScript comments inside [html] and [iscript] survive.
+func TestEngineParity_BlockCommentDelimiters(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"delimiters alone on their lines", "/*\nhidden\n*/\nshown", []string{"text:shown"}},
+		{"one-line comment is text", "/* note */\nshown", []string{"text:/* note */", "text:shown"}},
+		{"opener with trailing text is text", "/* note\nshown", []string{"text:/* note", "text:shown"}},
+		{"closer with leading text does not close", "/*\nhidden */\nstill hidden\n*/\nshown", []string{"text:shown"}},
+		{"closer with trailing text does not close", "/*\n*/ hidden\n*/\nshown", []string{"text:shown"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertParse(t, tt.src, tt.want)
+		})
+	}
+}
+
+func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
+	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
+	scenario, _ := NewScenarioParser().ParseWithResult(src)
+	if len(scenario.Elements) != 3 {
+		t.Fatalf("got %d elements, want iscript, script_content, endscript", len(scenario.Elements))
+	}
+	if got, want := scenario.Elements[1].Value, "/* path */\nf.a = 1;"; got != want {
+		t.Errorf("script content = %q, want %q", got, want)
+	}
+}
