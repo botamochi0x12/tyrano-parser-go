@@ -165,34 +165,18 @@ func (cp *ConfigParser) handleQuotedValue(value string) string {
 	return value
 }
 
-// validateQuotedValue checks if quotes are properly matched
+// validateQuotedValue reports a value whose opening quote is never closed.
+// A quote anywhere else is content: a font list such as serif,'游明朝' quotes
+// one family, not the whole value.
 func (cp *ConfigParser) validateQuotedValue(value string, lineNum int, context string) *types.ParseIssue {
 	value = strings.TrimSpace(value)
-
-	// Check for unmatched quotes
-	if len(value) > 0 {
-		if strings.HasPrefix(value, "\"") && !strings.HasSuffix(value, "\"") {
-			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched double quote")
-			issue.WithContext(context)
-			return issue
-		}
-		if strings.HasPrefix(value, "'") && !strings.HasSuffix(value, "'") {
-			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched single quote")
-			issue.WithContext(context)
-			return issue
-		}
-		if !strings.HasPrefix(value, "\"") && strings.HasSuffix(value, "\"") {
-			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched double quote")
-			issue.WithContext(context)
-			return issue
-		}
-		if !strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched single quote")
+	for quote, name := range map[string]string{`"`: "double", `'`: "single"} {
+		if strings.HasPrefix(value, quote) && strings.Count(value, quote)%2 == 1 {
+			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched "+name+" quote")
 			issue.WithContext(context)
 			return issue
 		}
 	}
-
 	return nil
 }
 
