@@ -228,8 +228,8 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			if sp.options.StrictMode && sp.result.HasErrors() {
 				break
 			}
-		} else if strings.Contains(line, "[") && strings.Contains(line, "]") {
-			// Line with tags (mixed content)
+		} else {
+			// Text, bracketed tags, or both
 			tags := sp.parseTextLine(line, originalLine)
 			for _, tag := range tags {
 				tag.Line = sp.currentLine
@@ -240,14 +240,6 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			// In strict mode, stop on first error
 			if sp.options.StrictMode && sp.result.HasErrors() {
 				break
-			}
-		} else {
-			// Plain text line
-			if line != "" {
-				tag := types.NewParsedTag("text", sp.currentLine)
-				tag.Value = line
-				scenario.Elements = append(scenario.Elements, *tag)
-				elementIndex++
 			}
 		}
 	}
@@ -363,121 +355,98 @@ func (sp *ScenarioParser) parseLabelLine(line, originalLine string) (*types.Pars
 	return tag, labelInfo
 }
 
-// parseTextLine parses a text line with mixed content (text and tags)
+// parseTextLine splits a line into text and bracketed tags. It is a port of
+// the character loop in kag.parser.js's parseScenario, which never looks past
+// the end of the line and never gives up on one:
+//
+//   - A tag ends at the first "]" that is outside quotes and back at depth
+//     zero. Quotes are ", ' and `; a backslash does not escape them here.
+//   - A tag still open at the end of the line is a tag anyway, made from
+//     whatever the line held. Tags do not continue onto the next line.
+//   - Outside a tag, a backslash makes the next character plain text, which is
+//     how a literal "[" is written.
+//   - A leading underscore is dropped. It only exists to keep the indentation
+//     after it from being trimmed.
+//
+// Where the engine's reading is almost certainly not what the author meant,
+// the reading is kept and a warning says so.
 func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.ParsedTag {
 	var tags []*types.ParsedTag
+	var text, tagBody string
+	scanningTag := false
+	depth := 0
+	tagColumn := 0
+	var quote rune
+	escaped := false
 
-	if line == "" {
-		return tags
-	}
-
-	runes := []rune(line)
-	i := 0
-
-	for i < len(runes) {
-		// Find next tag or end of line
-		textStart := i
-
-		// Read text until we find a tag
-		for i < len(runes) && runes[i] != '[' {
-			i++
-		}
-
-		// Add text content if any
-		if i > textStart {
-			textContent := string(runes[textStart:i])
-			if textContent != "" {
-				textTag := types.NewParsedTag("text", sp.currentLine)
-				textTag.Value = textContent
-				tags = append(tags, textTag)
-			}
-		}
-
-		// If we found a tag, parse it
-		if i < len(runes) && runes[i] == '[' {
-			tagStart := i
-			bracketDepth := 0
-			inQuotes := false
-			quoteChar := rune(0)
-
-			// Find matching closing bracket
-			for i < len(runes) {
-				ch := runes[i]
-
-				if !inQuotes {
-					if ch == '[' {
-						bracketDepth++
-					} else if ch == ']' {
-						bracketDepth--
-						if bracketDepth == 0 {
-							i++
-							break
-						}
-					} else if ch == '"' || ch == '\'' {
-						inQuotes = true
-						quoteChar = ch
-					}
-				} else {
-					if ch == quoteChar && (i == 0 || runes[i-1] != '\\') {
-						inQuotes = false
-						quoteChar = 0
-					}
-				}
-				i++
-			}
-
-			// Extract and parse tag
-			tagStr := string(runes[tagStart:i])
-
-			// Check for unmatched brackets
-			if bracketDepth > 0 {
-				// A stray quote right before the tag's real closing "]"
-				// makes the scanner above think it is still inside a
-				// quoted value, so the "]" is swallowed as quoted content
-				// instead of closing the tag. tagStr already ran to the
-				// end of the line, so it still ends with that "]" — try
-				// parsing it as-is and, on success, recover the tag with a
-				// warning instead of discarding the line (matches
-				// kag.parser.js's compensate_missing_quart).
-				//
-				// This recovery is deliberately as limited as the original:
-				//   - If a second, well-formed tag follows on the same line
-				//     (e.g. `[link storage="a.ks] [link storage="b.ks"]`),
-				//     the runaway quote swallows everything up to the
-				//     line's final "]", so the two tags merge into one and
-				//     the second tag's reference is lost — with no error,
-				//     only this warning. kag.parser.js has the same gap:
-				//     its state machine only resettles at end of line too.
-				//   - The recovered parameter value is not cleaned up: the
-				//     stray quote character stays in it (e.g. storage
-				//     becomes `cg.ks"` rather than `cg.ks`), so a
-				//     downstream reference check can still fail to resolve
-				//     it. kag.parser.js's makeParam has the same behavior —
-				//     an unquoted value only ends at whitespace, so the
-				//     extra quote is kept literally.
-				//   Both match kag.parser.js on purpose: this parser mirrors
-				//   what the real engine accepts, and a scenario the engine
-				//   itself cannot cleanly interpret is not this parser's to
-				//   fix up.
-				if strings.HasSuffix(tagStr, "]") {
-					if parsedTag, err := sp.tagParser.ParseTag(tagStr, sp.currentLine); err == nil {
-						sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagStart+1, "compensated a missing quote termination in tag", originalLine)
-						tags = append(tags, parsedTag)
-						continue
-					}
-				}
-				sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, tagStart+1, "unmatched opening bracket in tag", originalLine)
-				continue
-			}
-
-			if parsedTag, err := sp.tagParser.ParseTag(tagStr, sp.currentLine); err == nil {
-				tags = append(tags, parsedTag)
-			} else {
-				// Add parsing error to result
-				sp.result.AddErrorWithContext(types.MalformedTagError, sp.currentLine, tagStart+1, err.Error(), originalLine)
-			}
+	flushText := func() {
+		if text != "" {
+			textTag := types.NewParsedTag("text", sp.currentLine)
+			textTag.Value = text
+			tags = append(tags, textTag)
+			text = ""
 		}
 	}
+	addTag := func(body string) {
+		tag := sp.tagParser.scanTag(body, sp.currentLine)
+		if tag.Name == "" {
+			sp.result.AddErrorWithContext(types.MalformedTagError, sp.currentLine, tagColumn, "empty tag", originalLine)
+			return
+		}
+		tags = append(tags, tag)
+	}
+
+	for i, c := range []rune(strings.TrimPrefix(line, "_")) {
+		switch {
+		case scanningTag && c == ']' && quote == 0:
+			depth--
+			if depth > 0 {
+				tagBody += string(c)
+				break
+			}
+			scanningTag = false
+			addTag(tagBody)
+			tagBody = ""
+		case scanningTag:
+			switch {
+			case c == '[' && quote == 0:
+				depth++
+			case c == quote:
+				quote = 0
+			case quote == 0 && (c == '"' || c == '\'' || c == '`'):
+				quote = c
+			}
+			tagBody += string(c)
+		case escaped:
+			text += string(c)
+			escaped = false
+		case c == '[':
+			scanningTag = true
+			depth++
+			tagColumn = i + 1
+			flushText()
+		case c == '\\':
+			escaped = true
+		default:
+			text += string(c)
+		}
+	}
+
+	// The line ended inside a tag.
+	if tagBody != "" {
+		if strings.HasSuffix(tagBody, "]") {
+			// An open quote hid the closing bracket. The engine assumes
+			// that is what happened and drops the bracket
+			// (compensate_missing_quart); everything after the quote,
+			// later tags included, is already part of this tag's value.
+			tagBody = strings.TrimSuffix(tagBody, "]")
+			sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagColumn, "compensated a missing quote termination in tag", originalLine)
+		} else {
+			sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagColumn, "tag is not closed on its line; the engine does not continue a tag onto the next line", originalLine)
+		}
+		addTag(tagBody)
+	}
+	flushText()
 
 	return tags
 }

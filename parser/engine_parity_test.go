@@ -139,6 +139,61 @@ func TestEngineParity_TagParameters(t *testing.T) {
 	}
 }
 
+func TestEngineParity_TextAndTagsOnALine(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"leading underscore only protects the indentation after it", "_　indented[l][r]", []string{"text:　indented", "l", "r"}},
+		{"only one leading underscore is dropped", "__double", []string{"text:_double"}},
+		{"backslash keeps a bracket as text", `text\[not a tag\] end`, []string{"text:text[not a tag] end"}},
+		{"doubled backslash is one backslash", `back\\slash`, []string{`text:back\slash`}},
+		{"backslash at the end of a line is dropped", `trailing\`, []string{"text:trailing"}},
+		{"tag left open at the end of a line is still a tag", "[button", []string{"button"}},
+		{"tag left open keeps the parameters on its line", `[chara_show name="yuko"`, []string{"chara_show name=yuko"}},
+		{"open tag after closed ones", "a[b]c[d", []string{"text:a", "b", "text:c", "d"}},
+		{"lone opening bracket yields nothing", "[", []string{}},
+		{"text before a lone opening bracket", "text [", []string{"text:text "}},
+		{"closing bracket alone is text", "]", []string{"text:]"}},
+		{"stray closing bracket inside text", "a]b", []string{"text:a]b"}},
+		{"open quote swallows the closing bracket", `[call storage="chapter2.ks]`, []string{"call storage=chapter2.ks"}},
+		{"open quote merges the tags after it", `[link storage="a.ks] [link storage="b.ks"]`, []string{`link b.ks"= storage=a.ks] [link storage=`}},
+		{"nested brackets outside quotes", "[ptext text=[[x]] ]", []string{"ptext text=[[x]]"}},
+		{"closing bracket inside quotes", `[eval exp="f.s = 'a]b'"]`, []string{"eval exp=f.s = 'a]b'"}},
+		{"index expression without quotes", "[eval exp=f.s[0]]", []string{"eval exp=f.s[0]"}},
+		{"backquote hides the other quotes", "[a x=`q\"q'q`][b]", []string{`a x=q"q'q`, "b"}},
+		{"backslash does not escape a quote while finding the tag's end", `[a x="1\"][b]`, []string{`a x=1"`, "b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := assertParse(t, tt.src, tt.want); result.HasErrors() {
+				t.Errorf("unexpected errors: %v", result.Issues)
+			}
+		})
+	}
+}
+
+// The engine reads these without complaint, but each is almost certainly an
+// authoring mistake, so the parser keeps the engine's reading and warns.
+func TestEngineParity_SuspiciousTagsWarn(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{"tag left open at the end of a line", "[button"},
+		{"open quote swallowing the closing bracket", `[call storage="chapter2.ks]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, result := NewScenarioParser().ParseWithResult(tt.src)
+			if result.HasErrors() || len(result.Issues) != 1 {
+				t.Errorf("issues = %v, want exactly one warning", result.Issues)
+			}
+		})
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)
