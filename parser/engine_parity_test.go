@@ -344,8 +344,6 @@ func TestEngineParity_ScriptBlockBoundaries(t *testing.T) {
 	}{
 		{"tag after endscript on the same line", "[iscript]\nf.a=1;\n[endscript][jump target=*x]\nafter",
 			[]string{"iscript", "script:f.a=1;", "endscript", "jump target=*x", "text:after"}},
-		{"code before endscript on the same line", "[iscript]\nf.a = [1];[endscript]\nafter",
-			[]string{"iscript", "script:f.a = [1];", "endscript", "text:after"}},
 		{"iscript after another tag", "[cm][iscript]\nf.a = [1,2];\n[endscript]",
 			[]string{"cm", "iscript", "script:f.a = [1,2];", "endscript"}},
 		{"iscript after text", "text[iscript]\nf.a = [1,2];\n[endscript]",
@@ -361,6 +359,55 @@ func TestEngineParity_ScriptBlockBoundaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if result := assertParse(t, tt.src, tt.want); result.HasIssues() {
 				t.Errorf("unexpected issues: %v", result.Issues)
+			}
+		})
+	}
+}
+
+// The engine skips half-width spaces before a tag name, so these close a
+// script block like any other endscript. Missing them left the rest of the
+// file inside the block.
+func TestEngineParity_EndscriptWithSpaceBeforeItsName(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"bracketed", "[iscript]\nf.a=1;\n[ endscript ]\n*next", []string{"iscript", "script:f.a=1;", "endscript", "*next"}},
+		{"bracketed with a parameter", "[iscript]\nf.a=1;\n[  endscript stop=true][l]", []string{"iscript", "script:f.a=1;", "endscript stop=true", "l"}},
+		{"at-sign", "[iscript]\nf.a=1;\n@ endscript\nafter", []string{"iscript", "script:f.a=1;", "endscript", "text:after"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := assertParse(t, tt.src, tt.want); result.HasIssues() {
+				t.Errorf("unexpected issues: %v", result.Issues)
+			}
+		})
+	}
+}
+
+// The engine leaves script mode before it reads the line that holds the
+// endscript tag, so that whole line is an ordinary line: whatever stands
+// before the tag is text and tags, not script. Code written there is lost to
+// the script, which is why it earns a warning.
+func TestEngineParity_LineHoldingEndscriptIsAnOrdinaryLine(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"code before the tag", "[iscript]\nf.a = [1];[endscript]\nafter",
+			[]string{"iscript", "text:f.a = ", "1", "text:;", "endscript", "text:after"}},
+		{"escaped bracket leaves no tag but still ends the block", "[iscript]\nf.a=1;\n" + `text\[endscript]` + "\nafter[l]",
+			[]string{"iscript", "script:f.a=1;", "text:text[endscript]", "text:after", "l"}},
+		{"label line", "[iscript]\nf.a=1;\n*lab[endscript]\nafter[l]",
+			[]string{"iscript", "script:f.a=1;", "*lab[endscript]", "text:after", "l"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := assertParse(t, tt.src, tt.want)
+			if result.HasErrors() || len(result.Issues) != 1 {
+				t.Errorf("issues = %v, want exactly one warning", result.Issues)
 			}
 		})
 	}

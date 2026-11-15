@@ -59,32 +59,26 @@ func NewScenarioParserWithOptions(options ParserOptions) *ScenarioParser {
 // that false positive but misses an attributed [endscript stop=true], and a
 // tag that shares its line with code or with another tag.
 //
-// Looking for the tag itself — "[endscript" anywhere, or a leading
-// "@endscript", with the name ending there — accepts every form the engine
-// does while still leaving the word alone in a comment.
+// Looking for the tag itself — a "[" anywhere, or a leading "@", followed by
+// the name endscript — accepts every form the engine does while still leaving
+// the word alone in a comment.
 func endscriptAt(line string) int {
-	if startsTag(line, "@endscript") {
+	if strings.HasPrefix(line, "@") && namesEndscript(line[1:]) {
 		return 0
 	}
-	for from := 0; ; from++ {
-		i := strings.Index(line[from:], "[endscript")
-		if i < 0 {
-			return -1
-		}
-		from += i
-		if startsTag(line[from:], "[endscript") {
-			return from
+	for i := 0; i < len(line); i++ {
+		if line[i] == '[' && namesEndscript(line[i+1:]) {
+			return i
 		}
 	}
+	return -1
 }
 
-// startsTag reports whether s begins with opener and the tag name ends there.
-func startsTag(s, opener string) bool {
-	if !strings.HasPrefix(s, opener) {
-		return false
-	}
-	rest := s[len(opener):]
-	return rest == "" || rest[0] == ' ' || rest[0] == ']'
+// namesEndscript reports whether a tag body opens with the name endscript.
+// Half-width spaces may come first: the engine skips them before a tag name.
+func namesEndscript(body string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimLeft(body, " "), "endscript")
+	return ok && (rest == "" || rest[0] == ' ' || rest[0] == ']')
 }
 
 // openScript starts a script block after an iscript tag. Whatever follows the
@@ -178,19 +172,20 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			continue
 		}
 
-		// Inside a script block every line is script until an endscript tag.
-		// The tag, and anything after it, is then read like any other line.
+		// Inside a script block every line is script until one holds an
+		// endscript tag. The engine leaves script mode before it reads that
+		// line, so the whole line is read like any other — whatever stands
+		// before the tag is text and tags, and never reaches the script.
 		if sp.inScript {
 			at := endscriptAt(line)
 			if at < 0 {
 				sp.scriptContent = append(sp.scriptContent, originalLine)
 				continue
 			}
-			if at > 0 {
-				sp.scriptContent = append(sp.scriptContent, line[:at])
-			}
 			sp.closeScript(scenario)
-			line = line[at:]
+			if at > 0 {
+				sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, 1, "what precedes [endscript] on its line is read as text and tags, not as script", originalLine)
+			}
 		}
 
 		// Handle different line types
