@@ -160,7 +160,7 @@ func findStorage(layout *ProjectLayout, storage string) (storageFile, bool) {
 		path = filepath.Join(path, name)
 	}
 	key, err := filepath.Rel(layout.ScenarioDir, path)
-	if err != nil {
+	if err != nil || !insideProject(layout, path) {
 		return storageFile{}, false
 	}
 	return storageFile{path: path, key: filepath.ToSlash(key), exact: exact}, true

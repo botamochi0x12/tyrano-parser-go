@@ -1,6 +1,7 @@
 package loader
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -317,6 +318,77 @@ func TestScanProject_DoesNotFollowAStorageOutOfTheProject(t *testing.T) {
 		if len(errs) != 1 || errs[0].Type != types.MissingStorageError {
 			t.Errorf("%s: errors = %v, want one MissingStorageError", name, errs)
 		}
+	}
+}
+
+// A path can stay inside the project by name and still leave it through a
+// symbolic link. An archive can carry such links, so neither a storage nor the
+// walk of data/scenario may read through one that points outside.
+func TestScanProject_DoesNotReadThroughASymlinkOutOfTheProject(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "project")
+	outside := filepath.Join(tmp, "outside")
+	writeFile(t, filepath.Join(outside, "secret.ks"), "*secret\n")
+	writeFile(t, filepath.Join(outside, "Config.tjs"), ";secret=1\n")
+	writeFile(t, filepath.Join(root, "data", "system", "keep.txt"), "")
+	writeFile(t, filepath.Join(root, "data", "scenario", "first.ks"),
+		"[jump storage=\"link/secret.ks\"]\n[jump storage=\"../others/file.ks\"]\n")
+	writeFile(t, filepath.Join(root, "data", "others", "keep.txt"), "")
+	for link, target := range map[string]string{
+		filepath.Join(root, "data", "scenario", "link"):     outside,
+		filepath.Join(root, "data", "others", "file.ks"):    filepath.Join(outside, "secret.ks"),
+		filepath.Join(root, "data", "scenario", "evil.ks"):  filepath.Join(outside, "secret.ks"),
+		filepath.Join(root, "data", "system", "Config.tjs"): filepath.Join(outside, "Config.tjs"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("cannot create symlinks here: %v", err)
+		}
+	}
+	layout, err := LayoutFrom(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() (*types.ProjectScan, error){
+		"ScanProject": func() (*types.ProjectScan, error) { return ScanProject(layout, parser.NewDefaultTyranoParser()) },
+		"ResolveFrom": func() (*types.ProjectScan, error) {
+			return ResolveFrom(layout, parser.NewDefaultTyranoParser(), "first.ks")
+		},
+	} {
+		scan, err := run()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keysOf(scan.Scenarios); len(got) != 1 || got[0] != "first.ks" {
+			t.Errorf("%s: scenarios = %v, want only first.ks", name, got)
+		}
+		if errs := scan.Issues.GetErrors(); len(errs) != 2 {
+			t.Errorf("%s: errors = %v, want a missing storage for each link", name, errs)
+		}
+		if scan.Config.Has("secret") {
+			t.Errorf("%s: config = %v, read through a link out of the project", name, scan.Config)
+		}
+	}
+}
+
+// A link that stays inside the project is an ordinary file.
+func TestScanProject_FollowsASymlinkInsideTheProject(t *testing.T) {
+	tmp := t.TempDir()
+	scn := filepath.Join(tmp, "data", "scenario")
+	writeFile(t, filepath.Join(scn, "first.ks"), "[jump storage=\"alias.ks\" target=\"*top\"]\n")
+	writeFile(t, filepath.Join(tmp, "data", "shared", "real.ks"), "*top\n")
+	if err := os.Symlink(filepath.Join(tmp, "data", "shared", "real.ks"), filepath.Join(scn, "alias.ks")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	layout, err := LayoutFrom(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := ScanProject(layout, parser.NewDefaultTyranoParser())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan.Issues.HasIssues() || len(scan.Scenarios) != 2 {
+		t.Errorf("issues = %v, scenarios = %v; want none and both files", scan.Issues.Issues, keysOf(scan.Scenarios))
 	}
 }
 
