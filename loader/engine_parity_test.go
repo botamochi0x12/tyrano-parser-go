@@ -86,6 +86,22 @@ func TestEngineParity_ChoiceInsideAMacroResolvesInTheCallersFile(t *testing.T) {
 	}
 }
 
+// A bare "*" on a tag in a macro body hands it every argument of the macro
+// call, and anything the tag spells out itself wins.
+func TestEngineParity_PassAllAsteriskCarriesTheMacroArguments(t *testing.T) {
+	macros := macrosOf(t, "macro.ks", "[macro name=\"btn\"]\n[glink * color=\"blue\" target=\"*fixed\"]\n[endmacro]\n"+
+		"[macro name=\"outer\"]\n[btn *]\n[endmacro]\n")
+	for _, call := range []string{"btn", "outer"} {
+		refs := refsWithMacros(t, "first.ks", "["+call+" storage=\"a.ks\" target=\"*ignored\" text=\"はい\"]\n", macros)
+		if len(refs) != 1 {
+			t.Fatalf("[%s]: got %d refs, want 1", call, len(refs))
+		}
+		if r := refs[0]; r.Storage != "a.ks" || r.Target != "*fixed" || r.Text != "はい" || !r.Resolved {
+			t.Errorf("[%s]: ref = %+v, want storage a.ks, target *fixed, text はい, resolved", call, r)
+		}
+	}
+}
+
 // A choice with no storage jumps within whichever scenario is waiting when the
 // player clicks it, and that is not always the one that drew it. Only a label
 // that exists nowhere is certainly wrong.

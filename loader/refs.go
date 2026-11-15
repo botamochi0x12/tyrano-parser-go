@@ -167,11 +167,28 @@ func (x *refExtractor) walk(elements []types.ParsedTag, e expansion) {
 	}
 }
 
+// passAll returns the parameters a tag in a macro body really has. A bare "*"
+// hands it every argument of the enclosing macro call, and whatever the tag
+// spells out itself wins.
+func passAll(params, args map[string]string) map[string]string {
+	if _, ok := params["*"]; !ok || args == nil {
+		return params
+	}
+	merged := make(map[string]string, len(args)+len(params))
+	for name, value := range args {
+		merged[name] = value
+	}
+	for name, value := range params {
+		merged[name] = value
+	}
+	return merged
+}
+
 // callArgs binds the arguments a macro call site passes, resolving any that are
 // themselves placeholders from an enclosing macro.
 func (x *refExtractor) callArgs(tag types.ParsedTag, outer map[string]string) map[string]string {
 	args := make(map[string]string, len(tag.Parameters))
-	for name, value := range tag.Parameters {
+	for name, value := range passAll(tag.Parameters, outer) {
 		bound, _ := bindMacroValue(value, outer)
 		args[name] = bound
 	}
@@ -181,12 +198,13 @@ func (x *refExtractor) callArgs(tag types.ParsedTag, outer map[string]string) ma
 func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e expansion) (ScenarioRef, bool) {
 	tag := elements[i]
 	args := e.args
-	storage, storageOK := bindMacroValue(tag.Parameters["storage"], args)
-	target, targetOK := bindMacroValue(tag.Parameters["target"], args)
+	params := passAll(tag.Parameters, args)
+	storage, storageOK := bindMacroValue(params["storage"], args)
+	target, targetOK := bindMacroValue(params["target"], args)
 	if tag.Name == "plugin" {
 		// The engine rewrites [plugin name=x storage=y] into a call to
 		// ../others/plugin/x/y, with init.ks when no storage is given.
-		name, nameOK := bindMacroValue(tag.Parameters["name"], args)
+		name, nameOK := bindMacroValue(params["name"], args)
 		if storage == "" {
 			storage = "init.ks"
 		}
@@ -195,7 +213,7 @@ func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e 
 	if storage == "" && target == "" {
 		return ScenarioRef{}, false
 	}
-	text, textOK := bindMacroText(choiceText(elements, i), args)
+	text, textOK := bindMacroText(choiceText(elements, i, params), args)
 
 	dynamic := make([]string, 0, 3)
 	if !storageOK {
@@ -251,8 +269,8 @@ var choiceBodyEnd = map[string]bool{
 
 // choiceText returns the wording a player reads on a branch: the text=
 // parameter when the tag carries one, otherwise the body of a [link] pair.
-func choiceText(elements []types.ParsedTag, i int) string {
-	if text := elements[i].Parameters["text"]; text != "" {
+func choiceText(elements []types.ParsedTag, i int, params map[string]string) string {
+	if text := params["text"]; text != "" {
 		return text
 	}
 	if elements[i].Name != "link" {
