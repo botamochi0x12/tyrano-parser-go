@@ -582,6 +582,16 @@ func TestConfigParser_AssignmentWithoutAKeyIsOnlyAWarning(t *testing.T) {
 	}
 }
 
+// A value that opens and closes with the same quote is closed, however many
+// more of that quote it holds in between.
+func TestConfigParser_QuoteInsideAQuotedValueIsNotUnmatched(t *testing.T) {
+	for _, content := range []string{`;System.title = "a\"b"`, `;System.title = 'it's'`} {
+		if _, result := NewConfigParser(false).ParseWithResult(content); result.HasIssues() {
+			t.Errorf("%s: unexpected issues %v", content, result.Issues)
+		}
+	}
+}
+
 func TestConfigParser_AnOpeningQuoteLeftOpenIsUnmatched(t *testing.T) {
 	for _, content := range []string{`;System.title = "My Game`, `;System.title = 'My Game`} {
 		if _, result := NewConfigParser(false).ParseWithResult(content); !result.HasErrors() {

@@ -178,7 +178,7 @@ func (cp *ConfigParser) handleQuotedValue(value string) string {
 func (cp *ConfigParser) validateQuotedValue(value string, lineNum int, context string) *types.ParseIssue {
 	value = strings.TrimSpace(value)
 	for quote, name := range map[string]string{`"`: "double", `'`: "single"} {
-		if strings.HasPrefix(value, quote) && strings.Count(value, quote)%2 == 1 {
+		if strings.HasPrefix(value, quote) && !(len(value) > 1 && strings.HasSuffix(value, quote)) && strings.Count(value, quote)%2 == 1 {
 			issue := types.NewParseError(types.InvalidConfigError, lineNum, 1, "unmatched "+name+" quote")
 			issue.WithContext(context)
 			return issue
