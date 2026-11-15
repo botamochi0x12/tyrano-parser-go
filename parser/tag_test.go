@@ -200,14 +200,14 @@ func TestTagParser_ParseTag_QuotedStrings(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "string with escape sequences",
+			name:    "backslash-n is the letter n, and the armed escape swallows the closing quote",
 			tagStr:  "[text value=\"Hello\\nworld\\t!\"]",
 			lineNum: 1,
 			expected: &types.ParsedTag{
 				Name: "text",
 				Line: 1,
 				Parameters: map[string]string{
-					"value": "Hello\nworld\t!",
+					"value": "Hellonworld\\t!\"",
 				},
 				Value: "",
 			},
@@ -445,24 +445,6 @@ func TestTagParser_ParseTag_MalformedTags(t *testing.T) {
 			lineNum: 1,
 			wantErr: true,
 		},
-		{
-			name:    "unclosed quoted parameter",
-			tagStr:  "[text value=\"hello world]",
-			lineNum: 1,
-			wantErr: true,
-		},
-		{
-			name:    "invalid parameter format",
-			tagStr:  "[text value=hello=world]",
-			lineNum: 1,
-			wantErr: true,
-		},
-		{
-			name:    "parameter without value",
-			tagStr:  "[text value=]",
-			lineNum: 1,
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -481,172 +463,3 @@ func TestTagParser_ParseTag_MalformedTags(t *testing.T) {
 	}
 }
 
-func TestTagParser_extractParameters(t *testing.T) {
-	parser := NewTagParser("false")
-
-	tests := []struct {
-		name     string
-		paramStr string
-		expected map[string]string
-		wantErr  bool
-	}{
-		{
-			name:     "empty parameters",
-			paramStr: "",
-			expected: map[string]string{},
-			wantErr:  false,
-		},
-		{
-			name:     "single parameter",
-			paramStr: "storage=\"room.jpg\"",
-			expected: map[string]string{
-				"storage": "room.jpg",
-			},
-			wantErr: false,
-		},
-		{
-			name:     "multiple parameters",
-			paramStr: "name=\"akane\" left=\"300\" time=\"1000\"",
-			expected: map[string]string{
-				"name": "akane",
-				"left": "300",
-				"time": "1000",
-			},
-			wantErr: false,
-		},
-		{
-			name:     "unquoted parameters",
-			paramStr: "storage=scene1.ks target=*start",
-			expected: map[string]string{
-				"storage": "scene1.ks",
-				"target":  "*start",
-			},
-			wantErr: false,
-		},
-		{
-			name:     "mixed quoted and unquoted",
-			paramStr: "name=\"save_btn\" x=100 y=200",
-			expected: map[string]string{
-				"name": "save_btn",
-				"x":    "100",
-				"y":    "200",
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := parser.extractParameters(tt.paramStr)
-
-			if (err != nil) != tt.wantErr {
-				t.Errorf("extractParameters() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-
-			if len(result) != len(tt.expected) {
-				t.Errorf("extractParameters() length = %v, want %v", len(result), len(tt.expected))
-			}
-
-			for key, expectedValue := range tt.expected {
-				if actualValue, exists := result[key]; !exists {
-					t.Errorf("extractParameters() missing key %v", key)
-				} else if actualValue != expectedValue {
-					t.Errorf("extractParameters()[%v] = %v, want %v", key, actualValue, expectedValue)
-				}
-			}
-		})
-	}
-}
-
-func TestTagParser_handleQuotedValue(t *testing.T) {
-	tests := []struct {
-		name            string
-		keepSpaceConfig string
-		value           string
-		quote           rune
-		expected        string
-	}{
-		{
-			name:            "double quoted value",
-			keepSpaceConfig: "false",
-			value:           "hello world",
-			quote:           '"',
-			expected:        "hello world",
-		},
-		{
-			name:            "single quoted value",
-			keepSpaceConfig: "false",
-			value:           "hello world",
-			quote:           '\'',
-			expected:        "hello world",
-		},
-		{
-			name:            "value with leading/trailing spaces - keep space disabled",
-			keepSpaceConfig: "false",
-			value:           " hello world ",
-			quote:           '"',
-			expected:        "hello world",
-		},
-		{
-			name:            "value with leading/trailing spaces - keep space enabled",
-			keepSpaceConfig: "true",
-			value:           " hello world ",
-			quote:           '"',
-			expected:        " hello world ",
-		},
-		{
-			name:            "value with escape sequences",
-			keepSpaceConfig: "false",
-			value:           "hello\\nworld\\t!",
-			quote:           '"',
-			expected:        "hello\nworld\t!",
-		},
-		{
-			name:            "value with escaped quotes",
-			keepSpaceConfig: "false",
-			value:           "Say \\\"Hello\\\" world",
-			quote:           '"',
-			expected:        "Say \"Hello\" world",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			parser := NewTagParser(tt.keepSpaceConfig)
-			result := parser.handleQuotedValue(tt.value, tt.quote)
-
-			if result != tt.expected {
-				t.Errorf("handleQuotedValue() = %q, want %q", result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestTagParser_extractParameters_WhitespaceAroundEquals(t *testing.T) {
-	tp := NewTagParser("false")
-	params, err := tp.extractParameters(`target = "*common" storage = title.ks`)
-	if err != nil {
-		t.Fatalf("extractParameters returned error: %v", err)
-	}
-	if params["target"] != "*common" {
-		t.Errorf("target = %q, want *common", params["target"])
-	}
-	if params["storage"] != "title.ks" {
-		t.Errorf("storage = %q, want title.ks", params["storage"])
-	}
-}
-
-func TestTagParser_extractParameters_BareFlagParameter(t *testing.T) {
-	tp := NewTagParser("false")
-	params, err := tp.extractParameters(`* text=&tf.savetext`)
-	if err != nil {
-		t.Fatalf("extractParameters returned error: %v", err)
-	}
-	if _, ok := params["*"]; !ok {
-		t.Errorf("missing bare * parameter: %#v", params)
-	}
-	if params["text"] != "&tf.savetext" {
-		t.Errorf("text = %q, want &tf.savetext", params["text"])
-	}
-}

@@ -91,6 +91,54 @@ func TestEngineParity_BlockCommentDelimiters(t *testing.T) {
 	}
 }
 
+// The expected values below are what kag.parser.js's makeTag returns for the
+// same tag. Several look wrong on purpose: the engine accepts every one of
+// these without complaint, so a scenario that ships with them runs this way.
+func TestEngineParity_TagParameters(t *testing.T) {
+	type pm = map[string]string
+	tests := []struct {
+		name       string
+		tag        string
+		wantName   string
+		wantParams pm
+	}{
+		{"unquoted value may contain an equals sign", `[text value=hello=world]`, "text", pm{"value": "hello=world"}},
+		{"unquoted value may contain quotes", `[eval exp=sf.name="太郎"]`, "eval", pm{"exp": `sf.name="太郎"`}},
+		{"missing value is empty", `[text value=]`, "text", pm{"value": ""}},
+		{"quote left open runs to the end of the tag", `[call storage="chapter2.ks]`, "call", pm{"storage": "chapter2.ks"}},
+		{"spaces before the equals sign", `[bg storage   =room.jpg]`, "bg", pm{"storage": "room.jpg"}},
+		{"spaces around the equals sign", `[a x = "1"]`, "a", pm{"x": "1"}},
+		{"bare parameter then a valued one", `[bg time storage=room.jpg]`, "bg", pm{"time": "", "storage": "room.jpg"}},
+		{"pass-all asterisk", `[bg * time=1000]`, "bg", pm{"*": "", "time": "1000"}},
+		{"space before the tag name", `[ bg storage=room.jpg]`, "bg", pm{"storage": "room.jpg"}},
+		{"backquoted value", "[ptext text=`a b` x=1]", "ptext", pm{"text": "a b", "x": "1"}},
+		{"quoted values need no space between them", `[a x="y"z="w"]`, "a", pm{"x": "y", "z": "w"}},
+		{"second quoted string becomes a parameter name", `[a x="p" "q"]`, "a", pm{"x": "p", `"q"`: ""}},
+		{"escaped quotes inside a quoted value", `[text value="Say \"Hello\" to the world"]`, "text", pm{"value": `Say "Hello" to the world`}},
+		{"backslash escapes the space ending an unquoted value", `[a storage=a\ b.png]`, "a", pm{"storage": "a b.png"}},
+		{"backslash opening an unquoted value is literal", `[a x=\q y=1]`, "a", pm{"x": `\q`, "y": "1"}},
+		{"backslash in a quoted value swallows its closing quote", `[a x="1\2" y="3"]`, "a", pm{"x": `12" y=`, `3"`: ""}},
+		{"only a half-width space separates: tab", "[bg\tstorage=a.jpg]", "bg\tstorage=a.jpg", pm{}},
+		{"only a half-width space separates: full-width space", `[a x=1　y=2]`, "a", pm{"x": "1　y=2"}},
+		{"value without a name is dropped at the end of the tag", `[a =b]`, "a", pm{}},
+		{"expression split by stray quotes", `[if exp="'%role' == 'none'"||"'%role' == ''"]`, "if", pm{"exp": "'%role' == 'none'", `||"'%role'`: "=", `''"`: ""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tag, err := NewTagParser("false").ParseTag(tt.tag, 1)
+			if err != nil {
+				t.Fatalf("ParseTag(%q) error: %v", tt.tag, err)
+			}
+			if tag.Name != tt.wantName {
+				t.Errorf("name = %q, want %q", tag.Name, tt.wantName)
+			}
+			if !reflect.DeepEqual(tag.Parameters, tt.wantParams) {
+				t.Errorf("parameters = %q, want %q", tag.Parameters, tt.wantParams)
+			}
+		})
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)
