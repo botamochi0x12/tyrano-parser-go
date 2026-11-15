@@ -194,6 +194,24 @@ func TestEngineParity_SuspiciousTagsWarn(t *testing.T) {
 	}
 }
 
+// [endscript stop=true] halts the scenario after the script runs, so losing
+// the parameter changes what the scenario does.
+func TestEngineParity_ScriptTagsKeepParameters(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"bracketed", "[iscript cond=\"f.a\"]\nf.b = 1;\n[endscript stop=true]", []string{"iscript cond=f.a", "script_content", "endscript stop=true"}},
+		{"at-sign shorthand", "@iscript\nf.b = 1;\n@endscript stop=true", []string{"iscript", "script_content", "endscript stop=true"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertParse(t, tt.src, tt.want)
+		})
+	}
+}
+
 func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 	src := "[iscript]\n/* path */\nf.a = 1;\n[endscript]"
 	scenario, _ := NewScenarioParser().ParseWithResult(src)

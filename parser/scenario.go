@@ -42,12 +42,13 @@ func NewScenarioParserWithOptions(options ParserOptions) *ScenarioParser {
 	}
 }
 
-// scriptBlockTagName returns the tag name of a trimmed line that is either a
-// bracketed tag ([name ...]) or the "@name ..." shorthand, or "" if the line
-// is neither. [iscript]/[endscript] detection uses this instead of exact
+// scriptBlockTag returns the tag a trimmed line consists of when the whole
+// line is one bracketed tag ([name ...]) or the "@name ..." shorthand, or nil
+// if it is neither. [iscript]/[endscript] detection uses this instead of exact
 // string equality so that a real parameter (e.g. [endscript stop=""],
 // [iscript cond="..."]) or the @endscript shorthand is still recognized by
-// tag name.
+// tag name, and so that the parameter is kept: [endscript stop=true] halts
+// the scenario, which a bare endscript element would not say.
 //
 // This splits the difference between the two reference implementations:
 // kag.parser.js matches endscript via line_str.indexOf("endscript") != -1, a
@@ -59,22 +60,15 @@ func NewScenarioParserWithOptions(options ParserOptions) *ScenarioParser {
 // be one bracketed or "@" tag, then comparing just its first token, accepts
 // the attributed form like kag.parser.js while still rejecting a stray
 // "endscript" inside other text like the TypeScript version.
-func scriptBlockTagName(trimmedLine string) string {
-	var content string
+func (sp *ScenarioParser) scriptBlockTag(trimmedLine string) *types.ParsedTag {
 	switch {
 	case strings.HasPrefix(trimmedLine, "@"):
-		content = trimmedLine[1:]
+		return sp.tagParser.scanTag(trimmedLine[1:], sp.currentLine)
 	case strings.HasPrefix(trimmedLine, "[") && strings.HasSuffix(trimmedLine, "]"):
-		content = trimmedLine[1 : len(trimmedLine)-1]
+		return sp.tagParser.scanTag(trimmedLine[1:len(trimmedLine)-1], sp.currentLine)
 	default:
-		return ""
+		return nil
 	}
-
-	fields := strings.Fields(content)
-	if len(fields) == 0 {
-		return ""
-	}
-	return fields[0]
 }
 
 // trimLine trims what kag.parser.js's $.trim does: JavaScript's \s plus the
@@ -145,7 +139,7 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 
 		// Handle script blocks
 		if inScriptBlock {
-			if scriptBlockTagName(line) == "endscript" {
+			if endTag := sp.scriptBlockTag(line); endTag != nil && endTag.Name == "endscript" {
 				// End of script block
 				inScriptBlock = false
 
@@ -157,8 +151,6 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 					elementIndex++
 				}
 
-				// Add endscript tag
-				endTag := types.NewParsedTag("endscript", sp.currentLine)
 				scenario.Elements = append(scenario.Elements, *endTag)
 				elementIndex++
 
@@ -171,13 +163,11 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			}
 		}
 
-		if scriptBlockTagName(line) == "iscript" {
+		if scriptTag := sp.scriptBlockTag(line); scriptTag != nil && scriptTag.Name == "iscript" {
 			// Start of script block
 			inScriptBlock = true
 			scriptStartLine = sp.currentLine
 
-			// Add iscript tag
-			scriptTag := types.NewParsedTag("iscript", sp.currentLine)
 			scenario.Elements = append(scenario.Elements, *scriptTag)
 			elementIndex++
 			continue
