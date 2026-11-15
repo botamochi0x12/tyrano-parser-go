@@ -172,7 +172,7 @@ func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issue
 		}
 		labelHost = host
 	} else {
-		labelHost = scenarios[r.From]
+		labelHost = scenarios[r.labelFile()]
 	}
 	// A target naming no label ("*", or none) is the top of the file.
 	if r.Label == "" || labelHost == nil || r.isDynamic("target") {
@@ -190,7 +190,7 @@ func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario
 	if r.Label == "" {
 		return
 	}
-	host := r.From
+	host := r.labelFile()
 	if r.Storage != "" {
 		if r.isDynamic("storage") {
 			return

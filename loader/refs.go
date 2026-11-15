@@ -35,6 +35,19 @@ type ScenarioRef struct {
 	Dynamic  []string `json:"dynamic,omitempty"`
 	Resolved bool     `json:"resolved"`
 	UI       bool     `json:"ui"`
+
+	// host is the file a reference without a storage points into, when that
+	// is not From: a jump or call in a macro body runs while the macro's own
+	// file is the current scenario.
+	host string
+}
+
+// labelFile is the scenario a reference that names no storage points into.
+func (r ScenarioRef) labelFile() string {
+	if r.host != "" {
+		return r.host
+	}
+	return r.From
 }
 
 // isDynamic reports whether the named field is still a runtime expression
@@ -108,13 +121,14 @@ type refExtractor struct {
 type expansion struct {
 	args   map[string]string
 	macro  string
-	line   int // call site line, so refs point at the scenario, not the definition
+	file   string // the file that defines macro: the current scenario while it runs
+	line   int    // call site line, so refs point at the scenario, not the definition
 	depth  int
 	active map[string]bool
 }
 
-// enter returns the context for expanding one macro call made from this one.
-func (e expansion) enter(tag types.ParsedTag, name string, args map[string]string) expansion {
+// enter returns the context for expanding one call of def made from this one.
+func (e expansion) enter(tag types.ParsedTag, def *MacroDef, args map[string]string) expansion {
 	line := e.line
 	if line == 0 {
 		line = tag.Line
@@ -123,8 +137,8 @@ func (e expansion) enter(tag types.ParsedTag, name string, args map[string]strin
 	for k := range e.active {
 		active[k] = true
 	}
-	active[name] = true
-	return expansion{args: args, macro: name, line: line, depth: e.depth + 1, active: active}
+	active[def.Name] = true
+	return expansion{args: args, macro: def.Name, file: def.From, line: line, depth: e.depth + 1, active: active}
 }
 
 func (e expansion) lineOf(tag types.ParsedTag) int {
@@ -139,7 +153,7 @@ func (e expansion) lineOf(tag types.ParsedTag) int {
 func (x *refExtractor) walk(elements []types.ParsedTag, e expansion) {
 	for i, tag := range elements {
 		if def, ok := x.macros[tag.Name]; ok && e.depth < maxMacroDepth && !e.active[tag.Name] {
-			x.walk(def.Body, e.enter(tag, tag.Name, x.callArgs(tag, e.args)))
+			x.walk(def.Body, e.enter(tag, def, x.callArgs(tag, e.args)))
 			continue
 		}
 		kind, ok := refTags[tag.Name]
@@ -187,7 +201,14 @@ func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e 
 	if targetOK {
 		label = trimTarget(target)
 	}
+	// A jump or call runs at once, inside the macro. A choice only jumps when
+	// the player picks it, after the macro has returned to its caller.
+	host := ""
+	if kind == RefKindFlow {
+		host = e.file
+	}
 	return ScenarioRef{
+		host:     host,
 		From:     x.from,
 		Line:     e.lineOf(tag),
 		Tag:      tag.Name,

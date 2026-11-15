@@ -59,6 +59,31 @@ func TestEngineParity_DoubledAsteriskTargetResolves(t *testing.T) {
 	}
 }
 
+// While a macro runs, the current scenario is the file that defines it, so a
+// jump in its body that names no storage lands on a label of that file — a
+// loop inside the macro is the usual reason.
+func TestEngineParity_JumpInsideAMacroResolvesInTheMacrosFile(t *testing.T) {
+	scan := scanOf(t, map[string]string{
+		"macro.ks": "[macro name=\"restore\"]\n*point\n[jump target=point cond=\"tf.i<3\"]\n[endmacro]\n[return]\n",
+		"first.ks": "[call storage=\"macro.ks\"]\n[restore]\n[s]\n",
+	})
+	if scan.Issues.HasErrors() {
+		t.Errorf("unexpected errors: %v", scan.Issues.GetErrors())
+	}
+}
+
+// A choice made in a macro is different: it jumps when the player clicks, by
+// which time the macro has returned to the scenario that called it.
+func TestEngineParity_ChoiceInsideAMacroResolvesInTheCallersFile(t *testing.T) {
+	scan := scanOf(t, map[string]string{
+		"macro.ks": "[macro name=\"sel\"]\n[glink target=%target text=%text]\n[endmacro]\n[return]\n",
+		"first.ks": "[call storage=\"macro.ks\"]\n[sel target=\"*yes\" text=\"はい\"]\n[s]\n*yes\n",
+	})
+	if scan.Issues.HasErrors() {
+		t.Errorf("unexpected errors: %v", scan.Issues.GetErrors())
+	}
+}
+
 // A target that names no label sends the scenario to the top of the file.
 func TestEngineParity_BareAsteriskTargetIsTheTopOfTheFile(t *testing.T) {
 	scan := scanOf(t, map[string]string{
