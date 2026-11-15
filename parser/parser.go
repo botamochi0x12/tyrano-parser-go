@@ -44,6 +44,15 @@ func NewDefaultTyranoParser() *TyranoParser {
 	}
 }
 
+// WithKeepSpaceInParameterValue returns a parser like tp that reads parameter
+// values at the given level. A project sets the level in its Config.tjs, so
+// the right parser for a project is only known once that file has been read.
+func (tp *TyranoParser) WithKeepSpaceInParameterValue(level string) *TyranoParser {
+	options := tp.options
+	options.KeepSpaceInParameterValue = level
+	return NewTyranoParser(options)
+}
+
 // ParseScenario parses a scenario file content and returns a ParsedScenario
 // In strict mode, returns error on first error. In lenient mode, collects warnings.
 func (tp *TyranoParser) ParseScenario(content string) (*types.ParsedScenario, error) {
