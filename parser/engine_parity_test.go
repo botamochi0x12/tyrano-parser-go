@@ -488,3 +488,31 @@ func TestEngineParity_BlockCommentInsideScript(t *testing.T) {
 		t.Errorf("script content = %q, want %q", got, want)
 	}
 }
+
+// The engine counts [if] up and [endif] down across a scenario and reports
+// if_and_endif_do_not_match when the count does not return to zero. It only
+// compares the totals, so a stray [endif] is reported as well.
+func TestEngineParity_IfAndEndifMustBalance(t *testing.T) {
+	cases := []struct {
+		name, input string
+		wantError   bool
+	}{
+		{"balanced", "[if exp=true]\na\n[else]\nb\n[endif]", false},
+		{"nested", "@if exp=true\n[if exp=true][endif]\n@endif", false},
+		{"missing endif", "[if exp=true]\na", true},
+		{"stray endif", "a\n[endif]", true},
+		{"inside script", "[iscript]\n[if]\n[endscript]", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, result := NewScenarioParser().ParseWithResult(c.input)
+			got := false
+			for _, issue := range result.Issues {
+				got = got || issue.Type == types.UnmatchedIfError
+			}
+			if got != c.wantError {
+				t.Errorf("UnmatchedIfError reported = %v, want %v (issues %v)", got, c.wantError, result.Issues)
+			}
+		})
+	}
+}

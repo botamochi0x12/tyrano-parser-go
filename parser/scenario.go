@@ -243,6 +243,20 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 		sp.result.AddError(types.SyntaxError, sp.currentLine, 1, "unmatched block comment - missing */")
 	}
 
+	// The engine compares only the totals, so a stray [endif] counts too.
+	deepIf := 0
+	for _, element := range scenario.Elements {
+		switch element.Name {
+		case "if":
+			deepIf++
+		case "endif":
+			deepIf--
+		}
+	}
+	if deepIf != 0 {
+		sp.result.AddError(types.UnmatchedIfError, sp.currentLine, 1, "[if] and [endif] do not match")
+	}
+
 	return scenario, sp.result
 }
 
