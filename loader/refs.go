@@ -1,6 +1,7 @@
 package loader
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/botamochi0x12/tyrano-parser-go/types"
@@ -158,11 +159,12 @@ func (x *refExtractor) walk(elements []types.ParsedTag, e expansion) {
 			x.walk(def.Body, e.enter(tag, def, x.callArgs(tag, e.args)))
 			continue
 		}
+		params := passAll(tag.Parameters, e.args)
 		kind, ok := refTags[tag.Name]
 		if !ok {
 			continue
 		}
-		if ref, ok := x.newRef(elements, i, kind, e); ok {
+		if ref, ok := x.newRef(elements, i, kind, e, params); ok {
 			x.out = append(x.out, ref)
 		}
 	}
@@ -170,36 +172,38 @@ func (x *refExtractor) walk(elements []types.ParsedTag, e expansion) {
 
 // passAll returns the parameters a tag in a macro body really has. A bare "*"
 // hands it every argument of the enclosing macro call, and whatever the tag
-// spells out itself wins.
+// spells out itself wins and remains in the enclosing arguments for later tags.
 func passAll(params, args map[string]string) map[string]string {
 	if _, ok := params["*"]; !ok || args == nil {
 		return params
 	}
-	merged := make(map[string]string, len(args)+len(params))
-	for name, value := range args {
-		merged[name] = value
-	}
 	for name, value := range params {
-		merged[name] = value
+		args[name] = value
 	}
-	return merged
+	// Bind against a snapshot so Go's map iteration order cannot change a ref.
+	values := maps.Clone(args)
+	for name, value := range values {
+		args[name], _ = bindMacroValue(value, values)
+	}
+	return args
 }
 
 // callArgs binds the arguments a macro call site passes, resolving any that are
-// themselves placeholders from an enclosing macro.
+// themselves placeholders from an enclosing macro. The engine restores the
+// enclosing arguments when a nested call returns, so merge into a copy.
 func (x *refExtractor) callArgs(tag types.ParsedTag, outer map[string]string) map[string]string {
+	inherited := maps.Clone(outer)
 	args := make(map[string]string, len(tag.Parameters))
-	for name, value := range passAll(tag.Parameters, outer) {
-		bound, _ := bindMacroValue(value, outer)
+	for name, value := range passAll(tag.Parameters, inherited) {
+		bound, _ := bindMacroValue(value, inherited)
 		args[name] = bound
 	}
 	return args
 }
 
-func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e expansion) (ScenarioRef, bool) {
+func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e expansion, params map[string]string) (ScenarioRef, bool) {
 	tag := elements[i]
 	args := e.args
-	params := passAll(tag.Parameters, args)
 	storage, storageOK := bindMacroValue(params["storage"], args)
 	target, targetOK := bindMacroValue(params["target"], args)
 	if tag.Name == "plugin" {

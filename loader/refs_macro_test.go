@@ -114,3 +114,36 @@ func TestExtractRefsWithMacros_StopsOnRecursiveMacro(t *testing.T) {
 		t.Errorf("ExtractRefsWithMacros() = %#v, want one ref and no infinite expansion", refs)
 	}
 }
+
+func TestExtractRefsWithMacros_PassAllUpdatesEnclosingArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"reference", "[glink * target=*a]\n[glink *]", []string{"*a", "*a"}},
+		{"ordinary tag", "[eval * target=*a]\n[glink target=%target]", []string{"*a"}},
+		{"bound write", "[eval * target=%destination]\n[glink target=&mp.target]", []string{"*a"}},
+		{"self reference", "[glink * target=%target]", []string{"%target"}},
+		{"nested self reference", "[inner * target=%target]", []string{"%target"}},
+		{"nested call", "[inner * target=*a]\n[glink target=%target]", []string{"*a", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			macros := macrosOf(t, "macro.ks", "[macro name=inner]\n[glink target=%target]\n[endmacro]\n"+
+				"[macro name=pair]\n"+tc.body+"\n[endmacro]\n")
+			refs := refsWithMacros(t, "first.ks", "[pair target=*x destination=*a]\n[pair target=*y destination=*a]\n", macros)
+			if len(refs) != 2*len(tc.want) {
+				t.Fatalf("refs = %+v, want %d refs", refs, 2*len(tc.want))
+			}
+			for i, ref := range refs {
+				want := tc.want[i%len(tc.want)]
+				if want == "" {
+					want = []string{"*x", "*y"}[i/len(tc.want)]
+				}
+				if ref.Target != want {
+					t.Errorf("refs[%d].Target = %q, want %q", i, ref.Target, want)
+				}
+			}
+		})
+	}
+}
