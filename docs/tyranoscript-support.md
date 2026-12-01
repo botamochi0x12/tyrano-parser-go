@@ -24,7 +24,79 @@ explicit project root and requires `data/scenario/`.
 
 ## Scenario files
 
-`.ks` files are parsed into KAG-compatible JSON-shaped structs. References are
+`.ks` files are parsed into KAG-compatible JSON-shaped structs. The parser reads
+a scenario the way the engine's own `kag.parser.js` does, because the engine's
+reading is the only definition of what a scenario means. The expected results in
+`parser/engine_parity_test.go` come from running that file on the same input.
+
+### How a line is read
+
+Each line is trimmed, then read by how it starts:
+
+| Line | Reading |
+| ---- | ------- |
+| `;…` | comment |
+| `/*` … `*/` | block comment, only when each delimiter is alone on its line |
+| `*name\|description` | label; a bare `*` is a label with an empty name |
+| `#name:face` | the `chara_ptext` tag that sets the speaker |
+| `@tag …` | a tag |
+| anything else | text and `[tag …]`s, in the order written |
+
+The engine never rejects a line, so neither does the parser. Where the engine's
+reading is almost certainly not what the author meant, the parser keeps that
+reading and adds a warning. The readings that are easy to get wrong:
+
+- **A tag never continues onto the next line.** A `[tag` with no `]` on its
+  line is a tag made of what that line holds, and the lines after it are text.
+- **Only a half-width space separates parameters.** A tab or a full-width space
+  becomes part of the name or value beside it.
+- **A quote left open takes the rest of the tag**, later tags on the line
+  included.
+- **A backslash makes the next character literal.** `\[` in text is a bracket,
+  not the start of a tag. There are no `\n`-style escapes.
+- **A leading `_` is dropped.** It only keeps the indentation after it.
+- **`/* note */` on one line is text**, not a comment.
+
+A byte order mark at the start of a file is ignored.
+
+### Where the output differs from the engine's
+
+The reading is the engine's; the shape of the output is not always. These
+differences are deliberate:
+
+- The body of `[iscript] … [endscript]` is one `script_content` element. The
+  engine emits a text element per line, and reads a body line that starts with
+  `*`, `#` or `@` as a label, a speaker line or a tag.
+- A script block ends at an `endscript` tag. The engine ends it at any line
+  that contains the word, a comment or a string literal included.
+- `[]` is reported as an error and dropped. The engine keeps a tag with an
+  empty name.
+- A label element has its name in `val`. The engine puts the name in
+  `pm.label_name` and the label's description in `val`.
+- A text element has an empty `pm`. The engine repeats the text in `pm.val`.
+- `if`, `elsif`, `else` and `endif` carry no `deep_if`. The engine numbers
+  their nesting depth in `pm.deep_if`. Both report a scenario whose `if` and
+  `endif` counts differ; the parser reports it as an `UnmatchedIfError`.
+- Lines are numbered from 1. The engine numbers them from 0.
+
+### Spaces in parameter values
+
+A project's `Config.tjs` sets `KeepSpaceInParameterValue`, and the engine reads
+every parameter value in that project accordingly:
+
+| Level | A value such as `" f.a = 1 "` becomes |
+| ----- | ------------------------------------- |
+| `1` | `f.a=1` — every half-width space is removed, unless the value is quoted with backquotes |
+| `2`, or not set | `f.a = 1` — both ends are trimmed |
+| `3` | ` f.a = 1 ` — kept as written |
+
+`scan` and `scenario` read the level from the project a file belongs to. From
+Go, pass the parsed config to `loader.ParserForConfig`, or set
+`ParserOptions.KeepSpaceInParameterValue` yourself.
+
+### References
+
+References are
 extracted from `@call`, `@jump`, `[link]`, `[glink]`, `[button]`, `[s_button]`
 and `[showbutton]`, and the project scan reports:
 
