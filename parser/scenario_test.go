@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/botamochi0x12/tyrano-parser-go/types"
@@ -460,104 +461,6 @@ Hello world`,
 	}
 }
 
-func TestScenarioParser_parseComment(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected bool // true if comment should be ignored
-	}{
-		{
-			name:     "single line comment",
-			input:    ";This is a comment",
-			expected: true,
-		},
-		{
-			name:     "japanese comment",
-			input:    ";これはコメントです",
-			expected: true,
-		},
-		{
-			name:     "block comment start",
-			input:    "/* This is a block comment",
-			expected: true,
-		},
-		{
-			name:     "not a comment",
-			input:    "Hello world",
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			sp := NewScenarioParser()
-
-			isComment := sp.parseComment(tt.input)
-
-			if isComment != tt.expected {
-				t.Errorf("parseComment() = %v, want %v", isComment, tt.expected)
-			}
-		})
-	}
-}
-
-func TestScenarioParser_parseScriptBlock(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected *types.ParsedTag
-		wantErr  bool
-	}{
-		{
-			name:  "iscript block start",
-			input: "[iscript]",
-			expected: &types.ParsedTag{
-				Name:       "iscript",
-				Parameters: map[string]string{},
-				Value:      "",
-			},
-		},
-		{
-			name:  "endscript block",
-			input: "[endscript]",
-			expected: &types.ParsedTag{
-				Name:       "endscript",
-				Parameters: map[string]string{},
-				Value:      "",
-			},
-		},
-		{
-			name:     "not a script block",
-			input:    "regular text",
-			expected: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			sp := NewScenarioParser()
-			sp.currentLine = 1
-
-			result := sp.parseScriptBlock(tt.input)
-
-			if tt.expected == nil {
-				if result != nil {
-					t.Errorf("parseScriptBlock() = %v, want nil", result)
-				}
-				return
-			}
-
-			if result == nil {
-				t.Fatal("parseScriptBlock() returned nil")
-			}
-
-			if result.Name != tt.expected.Name {
-				t.Errorf("parseScriptBlock().Name = %v, want %v", result.Name, tt.expected.Name)
-			}
-		})
-	}
-}
-
 func TestScenarioParser_Parse_WithComments(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -721,6 +624,150 @@ Hello world`,
 					t.Errorf("Parse().Elements[%d].Line = %v, want %v", i, element.Line, tt.expected.Elements[i].Line)
 				}
 
+				if element.Value != tt.expected.Elements[i].Value {
+					t.Errorf("Parse().Elements[%d].Value = %v, want %v", i, element.Value, tt.expected.Elements[i].Value)
+				}
+			}
+		})
+	}
+}
+
+// TestScenarioParser_Parse_RecoversUnclosedQuoteInTag asserts that a stray
+// quote right before a tag's closing "]" (a missing/extra quote that makes
+// the scanner think it is still inside a quoted value) downgrades to a
+// warning and still yields the tag, instead of being discarded as an
+// "unmatched opening bracket" error.
+func TestScenarioParser_Parse_RecoversUnclosedQuoteInTag(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         string
+		wantTagName   string
+		wantParamName string
+		wantParamHas  string
+	}{
+		{
+			name:          "stray trailing quote before ] still yields the tag",
+			input:         "[button x=166 y=408 graphic=\"title/button_cg.gif\"  storage=cg.ks\"]\n",
+			wantTagName:   "button",
+			wantParamName: "storage",
+			wantParamHas:  "cg.ks",
+		},
+		{
+			name:          "unquoted macro placeholder followed by a stray quote",
+			input:         "[hoge param=%hoge']\n",
+			wantTagName:   "hoge",
+			wantParamName: "param",
+			wantParamHas:  "%hoge",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sp := NewScenarioParser()
+			scenario, result := sp.ParseWithResult(tt.input)
+
+			if result.HasErrors() {
+				t.Fatalf("ParseWithResult() unexpected errors: %v", result.GetErrors())
+			}
+			if !result.HasWarnings() {
+				t.Fatal("ParseWithResult() want a warning recording the recovered tag, got none")
+			}
+
+			var found *types.ParsedTag
+			for i := range scenario.Elements {
+				if scenario.Elements[i].Name == tt.wantTagName {
+					found = &scenario.Elements[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("ParseWithResult() dropped the %q tag entirely: %#v", tt.wantTagName, scenario.Elements)
+			}
+			if !strings.Contains(found.Parameters[tt.wantParamName], tt.wantParamHas) {
+				t.Errorf("%s = %q, want it to contain %q", tt.wantParamName, found.Parameters[tt.wantParamName], tt.wantParamHas)
+			}
+		})
+	}
+}
+
+// TestScenarioParser_Parse_ScriptBlockTagNameDetection asserts that
+// [iscript]/[endscript] are recognized by tag name, not by exact-line string
+// comparison, so a real parameter such as [endscript stop=""] or the
+// @endscript shorthand still closes the block instead of letting it swallow
+// the rest of the file as script_content.
+func TestScenarioParser_Parse_ScriptBlockTagNameDetection(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected *types.ParsedScenario
+	}{
+		{
+			name: "endscript with an attribute still closes the block",
+			input: `[iscript]
+var x = 10;
+[endscript stop=""]
+Hello world`,
+			expected: &types.ParsedScenario{
+				Elements: []types.ParsedTag{
+					{Name: "iscript", Parameters: map[string]string{}, Value: "", Line: 1},
+					{Name: "script_content", Parameters: map[string]string{}, Value: "var x = 10;", Line: 2},
+					{Name: "endscript", Parameters: map[string]string{}, Value: "", Line: 3},
+					{Name: "text", Parameters: map[string]string{}, Value: "Hello world", Line: 4},
+				},
+			},
+		},
+		{
+			name: "the @endscript shorthand also closes the block",
+			input: `[iscript]
+var x = 10;
+@endscript
+Hello world`,
+			expected: &types.ParsedScenario{
+				Elements: []types.ParsedTag{
+					{Name: "iscript", Parameters: map[string]string{}, Value: "", Line: 1},
+					{Name: "script_content", Parameters: map[string]string{}, Value: "var x = 10;", Line: 2},
+					{Name: "endscript", Parameters: map[string]string{}, Value: "", Line: 3},
+					{Name: "text", Parameters: map[string]string{}, Value: "Hello world", Line: 4},
+				},
+			},
+		},
+		{
+			name: "iscript with an attribute still opens the block",
+			input: `[iscript cond="tf.debug"]
+var x = 10;
+[endscript]
+Hello world`,
+			expected: &types.ParsedScenario{
+				Elements: []types.ParsedTag{
+					{Name: "iscript", Parameters: map[string]string{}, Value: "", Line: 1},
+					{Name: "script_content", Parameters: map[string]string{}, Value: "var x = 10;", Line: 2},
+					{Name: "endscript", Parameters: map[string]string{}, Value: "", Line: 3},
+					{Name: "text", Parameters: map[string]string{}, Value: "Hello world", Line: 4},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sp := NewScenarioParser()
+
+			result, err := sp.Parse(tt.input)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+
+			if len(result.Elements) != len(tt.expected.Elements) {
+				t.Fatalf("Parse().Elements = %#v, want %d elements matching %#v", result.Elements, len(tt.expected.Elements), tt.expected.Elements)
+			}
+
+			for i, element := range result.Elements {
+				if element.Name != tt.expected.Elements[i].Name {
+					t.Errorf("Parse().Elements[%d].Name = %v, want %v", i, element.Name, tt.expected.Elements[i].Name)
+				}
+				if element.Line != tt.expected.Elements[i].Line {
+					t.Errorf("Parse().Elements[%d].Line = %v, want %v", i, element.Line, tt.expected.Elements[i].Line)
+				}
 				if element.Value != tt.expected.Elements[i].Value {
 					t.Errorf("Parse().Elements[%d].Value = %v, want %v", i, element.Value, tt.expected.Elements[i].Value)
 				}
