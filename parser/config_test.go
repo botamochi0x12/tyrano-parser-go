@@ -542,3 +542,60 @@ func TestStripInlineComment(t *testing.T) {
 		})
 	}
 }
+
+// A font list quotes one family, not the whole value. The default Config.tjs
+// of several TyranoScript releases ships such a line, so reporting it made a
+// clean project fail.
+func TestConfigParser_QuotesInsideAValueAreNotUnmatched(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"quoted family last", `;userFace=serif,'游明朝'`, `serif,'游明朝'`},
+		{"quoted family first", `;userFace='メイリオ', sans-serif`, `'メイリオ', sans-serif`},
+		{"double-quoted family in the middle", `;userFace = Quicksand, "Yu Gothic", sans-serif`, `Quicksand, "Yu Gothic", sans-serif`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, result := NewConfigParser(false).ParseWithResult(tt.content)
+			if result.HasIssues() {
+				t.Errorf("unexpected issues: %v", result.Issues)
+			}
+			if got := config.Get("userFace"); got != tt.want {
+				t.Errorf("userFace = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A config written by TyranoBuilder can hold a bare ";=" line. The engine
+// reads it as an empty key with an empty value and carries on, so it must not
+// fail a project that runs.
+func TestConfigParser_AssignmentWithoutAKeyIsOnlyAWarning(t *testing.T) {
+	config, result := NewConfigParser(false).ParseWithResult(";projectID=sample\n;=\n;scWidth=375\n")
+	if result.HasErrors() || len(result.GetWarnings()) != 1 {
+		t.Errorf("issues = %v, want exactly one warning", result.Issues)
+	}
+	if config.Get("projectID") != "sample" || config.Get("scWidth") != "375" || config.Has("") {
+		t.Errorf("config = %v, want the two real keys and no empty key", config)
+	}
+}
+
+// A value that opens and closes with the same quote is closed, however many
+// more of that quote it holds in between.
+func TestConfigParser_QuoteInsideAQuotedValueIsNotUnmatched(t *testing.T) {
+	for _, content := range []string{`;System.title = "a\"b"`, `;System.title = 'it's'`} {
+		if _, result := NewConfigParser(false).ParseWithResult(content); result.HasIssues() {
+			t.Errorf("%s: unexpected issues %v", content, result.Issues)
+		}
+	}
+}
+
+func TestConfigParser_AnOpeningQuoteLeftOpenIsUnmatched(t *testing.T) {
+	for _, content := range []string{`;System.title = "My Game`, `;System.title = 'My Game`} {
+		if _, result := NewConfigParser(false).ParseWithResult(content); !result.HasErrors() {
+			t.Errorf("%s: want an unmatched quote error, got %v", content, result.Issues)
+		}
+	}
+}
