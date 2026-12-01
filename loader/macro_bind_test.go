@@ -13,7 +13,9 @@ func TestBindMacroValue(t *testing.T) {
 	}{
 		{"percent placeholder bound", "%storage", args, "route_a.ks", true},
 		{"mp reference bound", "&mp.target", args, "*good_end", true},
-		{"percent placeholder unbound", "%missing", args, "%missing", false},
+		// The engine's convertEntity gives an argument the call site omits
+		// its default, and an empty string when it has none.
+		{"percent placeholder unbound", "%missing", args, "", true},
 		{"mp reference unbound", "&mp.missing", args, "&mp.missing", false},
 		{"percent default used when unbound", "%missing|fallback.ks", args, "fallback.ks", true},
 		{"percent default ignored when bound", "%storage|fallback.ks", args, "route_a.ks", true},

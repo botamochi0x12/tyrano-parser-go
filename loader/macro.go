@@ -48,20 +48,25 @@ func CollectMacros(from string, scenario *types.ParsedScenario) MacroTable {
 // bindMacroValue substitutes one macro call argument into a value taken from a
 // macro body. TyranoScript spells those placeholders either as %name (with an
 // optional |default) or as the &mp.name runtime reference. The second return
-// value reports whether the result is a static value; an unbound placeholder or
-// any other &expression is returned verbatim and reported as unresolved.
+// value reports whether the result is a static value. As in the engine, a
+// %name the call site omits becomes its default, or empty without one; an
+// unbound &mp.name or any other &expression is returned verbatim and reported
+// as unresolved.
 func bindMacroValue(value string, args map[string]string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	switch {
 	case strings.HasPrefix(trimmed, "%"):
-		name, fallback, hasFallback := strings.Cut(trimmed[1:], "|")
+		name, fallback, _ := strings.Cut(trimmed[1:], "|")
 		if bound, ok := args[name]; ok {
 			return bound, !isRuntimeValue(bound)
 		}
-		if hasFallback {
-			return fallback, true
+		// Outside a macro the engine leaves the placeholder alone. Inside
+		// one, an argument the call site omits takes its default, which
+		// is empty when none is written.
+		if args == nil {
+			return value, false
 		}
-		return value, false
+		return fallback, true
 	case strings.HasPrefix(trimmed, "&mp."):
 		if bound, ok := args[trimmed[len("&mp."):]]; ok {
 			return bound, !isRuntimeValue(bound)

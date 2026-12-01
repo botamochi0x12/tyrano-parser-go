@@ -63,7 +63,9 @@ func TestExtractRefsWithMacros_ResolvesMpReferences(t *testing.T) {
 	}
 }
 
-func TestExtractRefsWithMacros_ReportsArgumentTheCallSiteOmits(t *testing.T) {
+// As in the engine, a tag argument the call site omits is empty. Body text is
+// not substituted this way, so its placeholder is still reported.
+func TestExtractRefsWithMacros_EmptiesArgumentTheCallSiteOmits(t *testing.T) {
 	macros := macrosOf(t, "macro.ks",
 		"[macro name=\"sel\"]\n[link storage=%storage target=%target]%text[endlink]\n[endmacro]\n")
 
@@ -73,11 +75,11 @@ func TestExtractRefsWithMacros_ReportsArgumentTheCallSiteOmits(t *testing.T) {
 		t.Fatalf("ExtractRefsWithMacros() returned %d refs, want 1: %#v", len(refs), refs)
 	}
 	r := refs[0]
-	if r.Resolved {
-		t.Errorf("ref = %#v, want Resolved false when the call site omits an argument", r)
+	if r.Storage != "" || r.Target != "*x" {
+		t.Errorf("ref = %#v, want an empty storage and target *x", r)
 	}
-	if len(r.Dynamic) != 2 || r.Dynamic[0] != "storage" || r.Dynamic[1] != "text" {
-		t.Errorf("Dynamic = %#v, want [storage text]", r.Dynamic)
+	if len(r.Dynamic) != 1 || r.Dynamic[0] != "text" {
+		t.Errorf("Dynamic = %#v, want [text]", r.Dynamic)
 	}
 }
 
