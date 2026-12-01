@@ -124,8 +124,8 @@ Macro calls are expanded before references are collected, so a choice written as
 the call site binds instead of the `%storage` and `&mp.target` placeholders in
 the macro body. References written *inside* a `[macro]` body are not reported on
 their own — they only become branches once called. When a call site leaves a
-`%name` argument unbound, the field takes the default written after `|`, or is
-empty without one, as in the engine. An unbound `&mp.name` stays as written and
+`%name` unbound in `storage` or `target`, the field takes the default written
+after `|`, or is empty without one, as in the engine. An unbound `&mp.name` stays as written and
 is listed in `dynamic`.
 
 To call the same functionality from Go instead, see the [Go API](go-api.md).

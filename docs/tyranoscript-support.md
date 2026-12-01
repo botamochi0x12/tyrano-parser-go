@@ -161,8 +161,9 @@ Supported binding forms inside a macro body:
 - `&mp.name` — the same argument written as a runtime reference
 - `%name` inside body text, so `%nameに会う` becomes `アリスに会う`
 
-A tag argument the call site never binds is empty, as it is in the engine:
-`%storage` becomes `""` and `%storage|title.ks` becomes `title.ks`. A `%name` in
+A `storage` or `target` the call site never binds is empty, as it is in the
+engine: `%storage` becomes `""` and `%storage|title.ks` becomes `title.ks`. The
+same holds outside a macro. A `text` parameter is read like body text. A `%name` in
 body text, or an `&mp.name` reference, that nothing binds keeps its placeholder
 and is listed in the reference's `dynamic` field. Nested macros expand up to 8 levels deep, and a
 macro that calls itself stops rather than looping.

@@ -56,17 +56,18 @@ func bindMacroValue(value string, args map[string]string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	switch {
 	case strings.HasPrefix(trimmed, "%"):
-		name, fallback, _ := strings.Cut(trimmed[1:], "|")
-		if bound, ok := args[name]; ok {
+		// As convertEntity does: split on "|", read the name and the
+		// default from the first two fields, and trim both. Its argument
+		// table is empty outside a macro, never absent, so an omitted
+		// argument takes its default there as well.
+		fields := strings.Split(trimmed[1:], "|")
+		if bound, ok := args[strings.TrimSpace(fields[0])]; ok {
 			return bound, !isRuntimeValue(bound)
 		}
-		// Outside a macro the engine leaves the placeholder alone. Inside
-		// one, an argument the call site omits takes its default, which
-		// is empty when none is written.
-		if args == nil {
-			return value, false
+		if len(fields) > 1 {
+			return strings.TrimSpace(fields[1]), true
 		}
-		return fallback, true
+		return "", true
 	case strings.HasPrefix(trimmed, "&mp."):
 		if bound, ok := args[trimmed[len("&mp."):]]; ok {
 			return bound, !isRuntimeValue(bound)
