@@ -12,9 +12,13 @@ type Parser interface {
 
 // ParserOptions contains configuration options for the parser
 type ParserOptions struct {
+	// KeepSpaceInParameterValue is the project's Config.tjs setting of the
+	// same name: "1" drops every half-width space from a parameter value,
+	// "2" trims both ends, "3" keeps the value as written. Anything else,
+	// including an empty string, reads like "2".
 	KeepSpaceInParameterValue string
-	StrictMode               bool
-	EnableWarnings          bool
+	StrictMode                bool
+	EnableWarnings            bool
 }
 
 // TyranoParser is the main implementation of the Parser interface
@@ -33,11 +37,20 @@ func NewTyranoParser(options ParserOptions) *TyranoParser {
 func NewDefaultTyranoParser() *TyranoParser {
 	return &TyranoParser{
 		options: ParserOptions{
-			KeepSpaceInParameterValue: "false",
-			StrictMode:               false,
-			EnableWarnings:          true,
+			KeepSpaceInParameterValue: keepSpaceTrimEnds,
+			StrictMode:                false,
+			EnableWarnings:            true,
 		},
 	}
+}
+
+// WithKeepSpaceInParameterValue returns a parser like tp that reads parameter
+// values at the given level. A project sets the level in its Config.tjs, so
+// the right parser for a project is only known once that file has been read.
+func (tp *TyranoParser) WithKeepSpaceInParameterValue(level string) *TyranoParser {
+	options := tp.options
+	options.KeepSpaceInParameterValue = level
+	return NewTyranoParser(options)
 }
 
 // ParseScenario parses a scenario file content and returns a ParsedScenario

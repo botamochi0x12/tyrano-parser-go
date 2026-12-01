@@ -512,10 +512,14 @@ Hello world
 		},
 		{
 			name: "scenario with block comments",
-			input: `/* Block comment
-   spanning multiple lines */
+			input: `/*
+Block comment
+spanning multiple lines
+*/
 *start
-/* Another block comment */
+/*
+Another block comment
+*/
 Hello world`,
 			expected: &types.ParsedScenario{
 				Elements: []types.ParsedTag{
@@ -523,19 +527,19 @@ Hello world`,
 						Name:       "label",
 						Parameters: map[string]string{},
 						Value:      "start",
-						Line:       3,
+						Line:       5,
 					},
 					{
 						Name:       "text",
 						Parameters: map[string]string{},
 						Value:      "Hello world",
-						Line:       5,
+						Line:       9,
 					},
 				},
 				Labels: map[string]*types.LabelInfo{
 					"start": {
 						LabelName: "start",
-						Line:      3,
+						Line:      5,
 						Index:     0,
 						Value:     "",
 					},

@@ -10,6 +10,17 @@ import (
 	"github.com/botamochi0x12/tyrano-parser-go/types"
 )
 
+// ParserForConfig returns tp set to read parameter values at the level the
+// project's Config.tjs asks for, which is how the engine reads that project.
+// A project without the setting keeps tp as it is.
+func ParserForConfig(tp *parser.TyranoParser, config types.ConfigMap) *parser.TyranoParser {
+	const key = "KeepSpaceInParameterValue"
+	if !config.Has(key) {
+		return tp
+	}
+	return tp.WithKeepSpaceInParameterValue(config.Get(key))
+}
+
 func LoadConfigFile(layout *ProjectLayout, cp *parser.ConfigParser) (types.ConfigMap, *types.ParseResult, error) {
 	content, err := os.ReadFile(layout.ConfigPath)
 	if err != nil {
