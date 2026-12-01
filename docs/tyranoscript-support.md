@@ -96,12 +96,37 @@ Go, pass the parsed config to `loader.ParserForConfig`, or set
 
 ### References
 
-References are
-extracted from `@call`, `@jump`, `[link]`, `[glink]`, `[button]`, `[s_button]`
-and `[showbutton]`, and the project scan reports:
+References are extracted from `[jump]`, `[call]`, `[link]`, `[glink]`,
+`[button]`, `[clickable]`, `[plugin]` and `[sleepgame]`, and the project scan
+reports:
 
-- referenced `.ks` files that do not exist
-- labels that do not exist in the target file, for static references
+- referenced scenarios that do not exist
+- labels that do not exist in the scenario a reference lands in
+
+A storage is read as the engine reads it, relative to `data/scenario/`, so
+`../others/plugin/theme/config.ks` is followed like any other. `[plugin name=x]`
+is a call into `../others/plugin/x/init.ks`, or into the `storage` it names. A
+storage that climbs out of the project root is not followed and is reported as
+missing: a project is untrusted input.
+
+A storage whose file exists under another letter case — `system/_cg.ks` for
+`system/_CG.ks` — is followed with a warning. It opens on Windows, where these
+games are built, and fails wherever file names are case-sensitive.
+
+Which scenario a label is looked up in depends on the reference:
+
+| Reference | Scenario its label must be in |
+| --------- | ----------------------------- |
+| names a storage | that scenario |
+| `jump` or `call` without a storage | the scenario it is written in; in a macro body, the scenario that defines the macro |
+| a choice without a storage | whichever scenario is waiting when the player clicks |
+
+The last one cannot be read off the script — a title button is often drawn
+just before a jump to the scenario that waits — so for such a choice only a
+label that no scenario defines is reported.
+
+A target becomes a label name as it does in the engine: `*end`, `end` and
+`**end` all name the label `end`, and `*` alone is the top of the file.
 
 Dynamic runtime references such as `storage=&tf.storage` are skipped rather than
 reported, because their target is only known at runtime. They still appear in
@@ -136,9 +161,15 @@ Supported binding forms inside a macro body:
 - `&mp.name` — the same argument written as a runtime reference
 - `%name` inside body text, so `%nameに会う` becomes `アリスに会う`
 
-An argument the call site never binds keeps its placeholder and is listed in the
-reference's `dynamic` field. Nested macros expand up to 8 levels deep, and a
+A tag argument the call site never binds is empty, as it is in the engine:
+`%storage` becomes `""` and `%storage|title.ks` becomes `title.ks`. A `%name` in
+body text, or an `&mp.name` reference, that nothing binds keeps its placeholder
+and is listed in the reference's `dynamic` field. Nested macros expand up to 8 levels deep, and a
 macro that calls itself stops rather than looping.
+
+A bare `*` on a tag inherits the enclosing macro's arguments. Explicit values
+overwrite that argument table and remain visible to later tags in the same
+macro. A nested macro call restores its caller's arguments when it returns.
 
 References written inside a macro body are not reported at the definition site:
 they are templates, and only become branches once called.
