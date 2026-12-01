@@ -13,10 +13,17 @@ func TestBindMacroValue(t *testing.T) {
 	}{
 		{"percent placeholder bound", "%storage", args, "route_a.ks", true},
 		{"mp reference bound", "&mp.target", args, "*good_end", true},
-		{"percent placeholder unbound", "%missing", args, "%missing", false},
+		// The engine's convertEntity gives an argument the call site omits
+		// its default, and an empty string when it has none.
+		{"percent placeholder unbound", "%missing", args, "", true},
 		{"mp reference unbound", "&mp.missing", args, "&mp.missing", false},
 		{"percent default used when unbound", "%missing|fallback.ks", args, "fallback.ks", true},
 		{"percent default ignored when bound", "%storage|fallback.ks", args, "route_a.ks", true},
+		// convertEntity splits on "|" and reads only the first two fields,
+		// trimming both.
+		{"only the first default is read", "%missing|a.ks|b.ks", args, "a.ks", true},
+		{"name and default are trimmed", "% storage | fallback.ks ", args, "route_a.ks", true},
+		{"default is trimmed", "%missing | fallback.ks ", args, "fallback.ks", true},
 		{"runtime expression stays dynamic", "&f.next_storage", args, "&f.next_storage", false},
 		{"literal passes through", "title.ks", args, "title.ks", true},
 		{"empty passes through", "", args, "", true},
@@ -57,9 +64,13 @@ func TestBindMacroText(t *testing.T) {
 	}
 }
 
-func TestBindMacroValue_NilArgsLeavesPlaceholderUnresolved(t *testing.T) {
-	got, resolved := bindMacroValue("%text", nil)
-	if got != "%text" || resolved {
-		t.Errorf("bindMacroValue(%q, nil) = (%q, %v), want (%q, false)", "%text", got, resolved, "%text")
+// The engine's macro argument table is an empty object outside a macro, never
+// absent, so a placeholder there is replaced like any other.
+func TestBindMacroValue_OutsideAMacroAnOmittedArgumentIsEmptyToo(t *testing.T) {
+	for value, want := range map[string]string{"%text": "", "%storage|title.ks": "title.ks"} {
+		got, resolved := bindMacroValue(value, nil)
+		if got != want || !resolved {
+			t.Errorf("bindMacroValue(%q, nil) = (%q, %v), want (%q, true)", value, got, resolved, want)
+		}
 	}
 }
