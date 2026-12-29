@@ -17,6 +17,7 @@ func ScanProject(layout *ProjectLayout, tp *parser.TyranoParser) (*types.Project
 		return nil, fmt.Errorf("loader: scan config: %w", err)
 	}
 	scan.Config = config
+	tp = ParserForConfig(tp, config)
 	if configResult != nil {
 		scan.Issues.Merge(configResult)
 	}
@@ -43,6 +44,7 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 		return nil, fmt.Errorf("loader: resolve config: %w", err)
 	}
 	scan.Config = config
+	tp = ParserForConfig(tp, config)
 	if configResult != nil {
 		scan.Issues.Merge(configResult)
 	}

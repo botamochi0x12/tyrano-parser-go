@@ -77,6 +77,11 @@ Repeated workflows are captured as skills in `.claude/skills/`:
 ## Traps
 
 - `parser/` must not read files. Project discovery belongs in `loader/`.
+- The scenario reader is a port of the engine's `kag.parser.js`, quirks
+  included. A reading that looks wrong — a backslash that swallows a closing
+  quote, a tab that does not separate parameters — is usually the engine's.
+  Run the engine's parser on the input before changing one; the expected
+  values in `parser/engine_parity_test.go` were all produced that way.
 - Release archives must keep the binary's executable bit and carry `LICENSE`;
   `tools/release-snapshot` verifies this by unpacking and running the result.
 - A release tag must be valid semver (`vMAJOR.MINOR.PATCH`) or the workflow
