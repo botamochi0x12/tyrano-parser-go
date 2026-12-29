@@ -22,6 +22,10 @@ func ParserForConfig(tp *parser.TyranoParser, config types.ConfigMap) *parser.Ty
 }
 
 func LoadConfigFile(layout *ProjectLayout, cp *parser.ConfigParser) (types.ConfigMap, *types.ParseResult, error) {
+	// A config that is a link out of the project is not this project's to read.
+	if info, err := os.Lstat(layout.ConfigPath); err == nil && info.Mode()&fs.ModeSymlink != 0 && !insideProject(layout, layout.ConfigPath) {
+		return nil, nil, nil
+	}
 	content, err := os.ReadFile(layout.ConfigPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

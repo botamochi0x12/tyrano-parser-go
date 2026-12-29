@@ -2,9 +2,11 @@ package loader
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/botamochi0x12/tyrano-parser-go/parser"
 	"github.com/botamochi0x12/tyrano-parser-go/types"
@@ -28,9 +30,27 @@ func ScanProject(layout *ProjectLayout, tp *parser.TyranoParser) (*types.Project
 	scan.Scenarios = scenarios
 	scan.Issues.Merge(walkResult)
 
+	// A storage can point outside data/scenario, where the walk never looks,
+	// so load what the references name until no new file turns up.
+	tried := map[string]bool{}
+	for rel := range scenarios {
+		tried[rel] = true
+	}
+	found := map[string]storageFile{}
+	for {
+		next := unvisitedStorages(extractProjectRefs(scenarios, collectProjectMacros(scenarios)), tried)
+		if len(next) == 0 {
+			break
+		}
+		for _, storage := range next {
+			tried[storage] = true
+			loadStorage(layout, tp, storage, scenarios, found, scan.Issues)
+		}
+	}
+
 	allRefs := extractProjectRefs(scenarios, collectProjectMacros(scenarios))
 	for _, r := range allRefs {
-		resolveRef(r, scenarios, scan.Issues)
+		resolveRef(r, scenarios, found, scan.Issues)
 	}
 	scan.Refs = refRecords(allRefs)
 	return scan, nil
@@ -55,6 +75,7 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 
 	queue := []string{startRel}
 	visited := map[string]bool{}
+	found := map[string]storageFile{}
 	macros := MacroTable{}
 	var allRefs []ScenarioRef
 	// A macro can be defined in a file loaded after its call site, so keep
@@ -67,22 +88,23 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 				continue
 			}
 			visited[rel] = true
-			scenario, result, loadErr := LoadScenarioFile(filepath.Join(layout.ScenarioDir, filepath.FromSlash(rel)), tp)
-			if loadErr != nil {
+			key, parsed, ok := loadStorage(layout, tp, rel, scan.Scenarios, found, scan.Issues)
+			if !ok {
 				issue := types.NewParseError(types.MissingStorageError, 0, 0,
 					fmt.Sprintf("referenced storage %q not found", rel))
 				issue.WithContext("entrypoint or call chain")
 				scan.Issues.AddIssue(*issue)
 				continue
 			}
-			scan.Scenarios[rel] = scenario
-			if result != nil {
-				scan.Issues.Merge(result)
+			if !parsed {
+				// The same file under another spelling of its name.
+				continue
 			}
-			for name, def := range CollectMacros(rel, scenario) {
+			scenario := scan.Scenarios[key]
+			for name, def := range CollectMacros(key, scenario) {
 				macros[name] = def
 			}
-			queue = append(queue, unvisitedStorages(ExtractRefs(rel, scenario), visited)...)
+			queue = append(queue, unvisitedStorages(ExtractRefs(key, scenario), visited)...)
 		}
 		allRefs = extractProjectRefs(scan.Scenarios, macros)
 		next := unvisitedStorages(allRefs, visited)
@@ -92,10 +114,115 @@ func ResolveFrom(layout *ProjectLayout, tp *parser.TyranoParser, entrypoint stri
 		queue = append(queue, next...)
 	}
 	for _, r := range allRefs {
-		resolveRefVisited(r, scan.Scenarios, scan.Issues)
+		resolveRefVisited(r, scan.Scenarios, found, scan.Issues)
 	}
 	scan.Refs = refRecords(allRefs)
 	return scan, nil
+}
+
+// storageFile is where a storage was found on disk.
+type storageFile struct {
+	path  string
+	key   string // its name the way a walk of data/scenario keys it
+	exact bool   // false when it only matched by ignoring letter case
+}
+
+// findStorage locates the scenario a storage names. The engine reads
+// "./data/scenario/" + storage, so "../others/plugin/theme/config.ks" is an
+// ordinary storage and "./first.ks" is first.ks.
+//
+// A name that matches only when letter case is ignored is still found: these
+// games are built and played on Windows, where it opens. The caller warns,
+// because it fails wherever file names are case-sensitive.
+//
+// A storage that climbs out of the project is treated as missing: a project is
+// untrusted input and must not steer a scan to files beside it.
+func findStorage(layout *ProjectLayout, storage string) (storageFile, bool) {
+	storage = filepath.ToSlash(storage)
+	lexical := filepath.Join(layout.ScenarioDir, filepath.FromSlash(storage))
+	if rel, err := filepath.Rel(layout.Root, lexical); err != nil || startsWithDotDot(rel) {
+		return storageFile{}, false
+	}
+	path, exact := layout.ScenarioDir, true
+	for _, part := range strings.Split(storage, "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			path = filepath.Dir(path)
+			continue
+		}
+		name, ok := entryNamed(path, part)
+		if !ok {
+			return storageFile{}, false
+		}
+		exact = exact && name == part
+		path = filepath.Join(path, name)
+	}
+	key, err := filepath.Rel(layout.ScenarioDir, path)
+	if err != nil || !insideProject(layout, path) {
+		return storageFile{}, false
+	}
+	return storageFile{path: path, key: filepath.ToSlash(key), exact: exact}, true
+}
+
+// entryNamed returns the entry of dir called name, preferring an exact match
+// to one that differs in letter case.
+func entryNamed(dir, name string) (string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	folded := ""
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return name, true
+		}
+		if folded == "" && strings.EqualFold(entry.Name(), name) {
+			folded = entry.Name()
+		}
+	}
+	return folded, folded != ""
+}
+
+// loadStorage makes sure the scenario a storage names is in scenarios, parsing
+// it if it is not there yet, and records in found where the storage led. It
+// returns the scenario's key and whether it was parsed just now.
+func loadStorage(layout *ProjectLayout, tp *parser.TyranoParser, storage string, scenarios map[string]*types.ParsedScenario, found map[string]storageFile, issues *types.ParseResult) (key string, parsed, ok bool) {
+	file, ok := findStorage(layout, storage)
+	if !ok {
+		return "", false, false
+	}
+	if _, loaded := scenarios[file.key]; !loaded {
+		scenario, result, err := LoadScenarioFile(file.path, tp)
+		if err != nil {
+			return "", false, false
+		}
+		scenarios[file.key] = scenario
+		if result != nil {
+			issues.Merge(result)
+		}
+		parsed = true
+	}
+	found[filepath.ToSlash(storage)] = file
+	return file.key, parsed, true
+}
+
+// storageKey returns the key of the scenario a reference's storage names,
+// warning when the name on disk differs from it in letter case.
+func storageKey(r ScenarioRef, found map[string]storageFile, issues *types.ParseResult) string {
+	key := filepath.ToSlash(r.Storage)
+	file, ok := found[key]
+	if !ok {
+		return key
+	}
+	if !file.exact {
+		issue := types.NewParseWarning(types.MissingStorageError, r.Line, 1,
+			fmt.Sprintf("referenced storage %q is %q on disk; it opens only where file names ignore letter case", r.Storage, file.key))
+		issue.WithContext(fmt.Sprintf("from=%s tag=%s", r.From, r.Tag))
+		issues.AddIssue(*issue)
+	}
+	return file.key
 }
 
 // collectProjectMacros merges every scenario's macro definitions. Files are
@@ -155,13 +282,13 @@ func newProjectScan(layout *ProjectLayout) *types.ProjectScan {
 	}
 }
 
-func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
+func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, found map[string]storageFile, issues *types.ParseResult) {
 	var labelHost *types.ParsedScenario
 	if r.Storage != "" {
 		if r.isDynamic("storage") {
 			return
 		}
-		host, ok := scenarios[filepath.ToSlash(r.Storage)]
+		host, ok := scenarios[storageKey(r, found, issues)]
 		if !ok {
 			issue := types.NewParseError(types.MissingStorageError, r.Line, 1,
 				fmt.Sprintf("referenced storage %q not found", r.Storage))
@@ -171,43 +298,52 @@ func resolveRef(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issue
 		}
 		labelHost = host
 	} else {
-		labelHost = scenarios[r.From]
+		labelHost = scenarios[r.labelFile()]
 	}
-	if r.Target == "" || labelHost == nil || r.isDynamic("target") {
+	// A target naming no label ("*", or none) is the top of the file.
+	if r.Label == "" || labelHost == nil || r.isDynamic("target") {
 		return
 	}
-	if _, ok := labelHost.Labels[r.Label]; !ok {
-		issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
-			fmt.Sprintf("referenced label %q not found", r.Target))
-		issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
-		issues.AddIssue(*issue)
-	}
+	checkLabel(r, labelHost, scenarios, issues)
 }
 
-func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
-	if r.Target == "" {
+// checkLabel reports a reference whose label its scenario does not define.
+//
+// A choice that names no storage is the exception. It jumps within whichever
+// scenario is waiting when the player clicks, which need not be the one that
+// drew it: a title button is often drawn just before a jump to the file that
+// waits, and a macro may wait for its own choice. For those, only a label that
+// no loaded scenario defines is certainly wrong.
+func checkLabel(r ScenarioRef, scenario *types.ParsedScenario, scenarios map[string]*types.ParsedScenario, issues *types.ParseResult) {
+	if _, ok := scenario.Labels[r.Label]; ok {
 		return
 	}
-	host := r.From
+	if r.Storage == "" && r.Kind == RefKindChoice {
+		for _, other := range scenarios {
+			if _, ok := other.Labels[r.Label]; ok {
+				return
+			}
+		}
+	}
+	issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
+		fmt.Sprintf("referenced label %q not found", r.Target))
+	issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
+	issues.AddIssue(*issue)
+}
+
+func resolveRefVisited(r ScenarioRef, scenarios map[string]*types.ParsedScenario, found map[string]storageFile, issues *types.ParseResult) {
+	host := r.labelFile()
 	if r.Storage != "" {
 		if r.isDynamic("storage") {
 			return
 		}
-		host = filepath.ToSlash(r.Storage)
+		host = storageKey(r, found, issues)
 	}
 	scenario, ok := scenarios[host]
-	if !ok {
+	if !ok || r.Label == "" || r.isDynamic("target") {
 		return
 	}
-	if r.isDynamic("target") {
-		return
-	}
-	if _, ok := scenario.Labels[r.Label]; !ok {
-		issue := types.NewParseError(types.MissingLabelError, r.Line, 1,
-			fmt.Sprintf("referenced label %q not found", r.Target))
-		issue.WithContext(fmt.Sprintf("from=%s tag=%s storage=%s", r.From, r.Tag, r.Storage))
-		issues.AddIssue(*issue)
-	}
+	checkLabel(r, scenario, scenarios, issues)
 }
 
 func relativizeScenario(layout *ProjectLayout, entrypoint string) (string, error) {
@@ -233,8 +369,16 @@ func startsWithDotDot(p string) bool {
 	return p == ".." || strings.HasPrefix(filepath.ToSlash(p), "../")
 }
 
+// trimTarget returns the label name the engine looks up for a target. Its
+// nextOrderWithLabel drops the first character of a target that has an
+// asterisk anywhere in it, then removes one more asterisk, so "*end", "end"
+// and "**end" all name the label "end".
 func trimTarget(target string) string {
-	return strings.TrimPrefix(target, "*")
+	if strings.Contains(target, "*") {
+		_, size := utf8.DecodeRuneInString(target)
+		target = target[size:]
+	}
+	return strings.Replace(target, "*", "", 1)
 }
 
 func refRecords(refs []ScenarioRef) []types.ScenarioRefRecord {

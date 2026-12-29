@@ -30,6 +30,10 @@ func WalkScenarios(layout *ProjectLayout, tp *parser.TyranoParser) (map[string]*
 		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".ks") {
 			return nil
 		}
+		// A link is only read when it stays inside the project.
+		if d.Type()&fs.ModeSymlink != 0 && !insideProject(layout, path) {
+			return nil
+		}
 		scenario, result, loadErr := LoadScenarioFile(path, tp)
 		if loadErr != nil {
 			return loadErr

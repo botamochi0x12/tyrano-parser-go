@@ -1,6 +1,7 @@
 package loader
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/botamochi0x12/tyrano-parser-go/types"
@@ -35,6 +36,19 @@ type ScenarioRef struct {
 	Dynamic  []string `json:"dynamic,omitempty"`
 	Resolved bool     `json:"resolved"`
 	UI       bool     `json:"ui"`
+
+	// host is the file a reference without a storage points into, when that
+	// is not From: a jump or call in a macro body runs while the macro's own
+	// file is the current scenario.
+	host string
+}
+
+// labelFile is the scenario a reference that names no storage points into.
+func (r ScenarioRef) labelFile() string {
+	if r.host != "" {
+		return r.host
+	}
+	return r.From
 }
 
 // isDynamic reports whether the named field is still a runtime expression
@@ -55,6 +69,8 @@ var refTags = map[string]string{
 	"glink":     RefKindChoice,
 	"button":    RefKindChoice,
 	"clickable": RefKindChoice,
+	"plugin":    RefKindFlow,
+	"sleepgame": RefKindFlow,
 }
 
 // ExtractRefs returns the references a scenario makes, without expanding macro
@@ -108,13 +124,14 @@ type refExtractor struct {
 type expansion struct {
 	args   map[string]string
 	macro  string
-	line   int // call site line, so refs point at the scenario, not the definition
+	file   string // the file that defines macro: the current scenario while it runs
+	line   int    // call site line, so refs point at the scenario, not the definition
 	depth  int
 	active map[string]bool
 }
 
-// enter returns the context for expanding one macro call made from this one.
-func (e expansion) enter(tag types.ParsedTag, name string, args map[string]string) expansion {
+// enter returns the context for expanding one call of def made from this one.
+func (e expansion) enter(tag types.ParsedTag, def *MacroDef, args map[string]string) expansion {
 	line := e.line
 	if line == 0 {
 		line = tag.Line
@@ -123,8 +140,8 @@ func (e expansion) enter(tag types.ParsedTag, name string, args map[string]strin
 	for k := range e.active {
 		active[k] = true
 	}
-	active[name] = true
-	return expansion{args: args, macro: name, line: line, depth: e.depth + 1, active: active}
+	active[def.Name] = true
+	return expansion{args: args, macro: def.Name, file: def.From, line: line, depth: e.depth + 1, active: active}
 }
 
 func (e expansion) lineOf(tag types.ParsedTag) int {
@@ -139,39 +156,69 @@ func (e expansion) lineOf(tag types.ParsedTag) int {
 func (x *refExtractor) walk(elements []types.ParsedTag, e expansion) {
 	for i, tag := range elements {
 		if def, ok := x.macros[tag.Name]; ok && e.depth < maxMacroDepth && !e.active[tag.Name] {
-			x.walk(def.Body, e.enter(tag, tag.Name, x.callArgs(tag, e.args)))
+			x.walk(def.Body, e.enter(tag, def, x.callArgs(tag, e.args)))
 			continue
 		}
+		params := passAll(tag.Parameters, e.args)
 		kind, ok := refTags[tag.Name]
 		if !ok {
 			continue
 		}
-		if ref, ok := x.newRef(elements, i, kind, e); ok {
+		if ref, ok := x.newRef(elements, i, kind, e, params); ok {
 			x.out = append(x.out, ref)
 		}
 	}
 }
 
+// passAll returns the parameters a tag in a macro body really has. A bare "*"
+// hands it every argument of the enclosing macro call, and whatever the tag
+// spells out itself wins and remains in the enclosing arguments for later tags.
+func passAll(params, args map[string]string) map[string]string {
+	if _, ok := params["*"]; !ok || args == nil {
+		return params
+	}
+	for name, value := range params {
+		args[name] = value
+	}
+	// Bind against a snapshot so Go's map iteration order cannot change a ref.
+	values := maps.Clone(args)
+	for name, value := range values {
+		args[name], _ = bindMacroValue(value, values)
+	}
+	return args
+}
+
 // callArgs binds the arguments a macro call site passes, resolving any that are
-// themselves placeholders from an enclosing macro.
+// themselves placeholders from an enclosing macro. The engine restores the
+// enclosing arguments when a nested call returns, so merge into a copy.
 func (x *refExtractor) callArgs(tag types.ParsedTag, outer map[string]string) map[string]string {
+	inherited := maps.Clone(outer)
 	args := make(map[string]string, len(tag.Parameters))
-	for name, value := range tag.Parameters {
-		bound, _ := bindMacroValue(value, outer)
+	for name, value := range passAll(tag.Parameters, inherited) {
+		bound, _ := bindMacroValue(value, inherited)
 		args[name] = bound
 	}
 	return args
 }
 
-func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e expansion) (ScenarioRef, bool) {
+func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e expansion, params map[string]string) (ScenarioRef, bool) {
 	tag := elements[i]
 	args := e.args
-	storage, storageOK := bindMacroValue(tag.Parameters["storage"], args)
-	target, targetOK := bindMacroValue(tag.Parameters["target"], args)
+	storage, storageOK := bindMacroValue(params["storage"], args)
+	target, targetOK := bindMacroValue(params["target"], args)
+	if tag.Name == "plugin" {
+		// The engine rewrites [plugin name=x storage=y] into a call to
+		// ../others/plugin/x/y, with init.ks when no storage is given.
+		name, nameOK := bindMacroValue(params["name"], args)
+		if storage == "" {
+			storage = "init.ks"
+		}
+		storage, storageOK = "../others/plugin/"+name+"/"+storage, storageOK && nameOK
+	}
 	if storage == "" && target == "" {
 		return ScenarioRef{}, false
 	}
-	text, textOK := bindMacroText(choiceText(elements, i), args)
+	text, textOK := bindMacroText(choiceText(elements, i, params), args)
 
 	dynamic := make([]string, 0, 3)
 	if !storageOK {
@@ -187,7 +234,14 @@ func (x *refExtractor) newRef(elements []types.ParsedTag, i int, kind string, e 
 	if targetOK {
 		label = trimTarget(target)
 	}
+	// A jump or call runs at once, inside the macro. A choice only jumps when
+	// the player picks it, after the macro has returned to its caller.
+	host := ""
+	if kind == RefKindFlow {
+		host = e.file
+	}
 	return ScenarioRef{
+		host:     host,
 		From:     x.from,
 		Line:     e.lineOf(tag),
 		Tag:      tag.Name,
@@ -220,8 +274,8 @@ var choiceBodyEnd = map[string]bool{
 
 // choiceText returns the wording a player reads on a branch: the text=
 // parameter when the tag carries one, otherwise the body of a [link] pair.
-func choiceText(elements []types.ParsedTag, i int) string {
-	if text := elements[i].Parameters["text"]; text != "" {
+func choiceText(elements []types.ParsedTag, i int, params map[string]string) string {
+	if text := params["text"]; text != "" {
 		return text
 	}
 	if elements[i].Name != "link" {

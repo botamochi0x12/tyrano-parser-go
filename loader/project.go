@@ -41,6 +41,22 @@ func LayoutFrom(root string) (*ProjectLayout, error) {
 	return layoutAt(abs), nil
 }
 
+// insideProject reports whether path is inside the project once every symbolic
+// link on the way is resolved. A project is untrusted input — an archive can
+// carry links — so a path that only looks inside by name is not enough.
+func insideProject(layout *ProjectLayout, path string) bool {
+	root, err := filepath.EvalSymlinks(layout.Root)
+	if err != nil {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, resolved)
+	return err == nil && !startsWithDotDot(rel)
+}
+
 func discoverRootFS(fsys fs.FS, start string) (*ProjectLayout, error) {
 	cur := filepath.Clean(start)
 	for {
