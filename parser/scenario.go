@@ -8,9 +8,6 @@ import (
 
 // ScenarioParser handles parsing of scenario files
 type ScenarioParser struct {
-	lexer       *Lexer
-	flagScript  bool
-	deepIf      int
 	currentLine int
 	tagParser   *TagParser
 	options     ParserOptions
@@ -21,8 +18,6 @@ type ScenarioParser struct {
 // NewScenarioParser creates a new ScenarioParser with default options
 func NewScenarioParser() *ScenarioParser {
 	return &ScenarioParser{
-		flagScript:  false,
-		deepIf:      0,
 		currentLine: 1,
 		tagParser:   NewTagParser("false"),
 		options: ParserOptions{
@@ -38,14 +33,47 @@ func NewScenarioParser() *ScenarioParser {
 // NewScenarioParserWithOptions creates a new ScenarioParser with specified options
 func NewScenarioParserWithOptions(options ParserOptions) *ScenarioParser {
 	return &ScenarioParser{
-		flagScript:  false,
-		deepIf:      0,
 		currentLine: 1,
 		tagParser:   NewTagParser(options.KeepSpaceInParameterValue),
 		options:     options,
 		result:      types.NewParseResult(),
 		labelMap:    make(map[string]bool),
 	}
+}
+
+// scriptBlockTagName returns the tag name of a trimmed line that is either a
+// bracketed tag ([name ...]) or the "@name ..." shorthand, or "" if the line
+// is neither. [iscript]/[endscript] detection uses this instead of exact
+// string equality so that a real parameter (e.g. [endscript stop=""],
+// [iscript cond="..."]) or the @endscript shorthand is still recognized by
+// tag name.
+//
+// This splits the difference between the two reference implementations:
+// kag.parser.js matches endscript via line_str.indexOf("endscript") != -1, a
+// bare substring search that also fires inside a comment or a JS string
+// literal; the TypeScript reimplementation's /^(\[endscript\s*\]|@endscript\b)/
+// (tyranoscript/src/core/parser.ts:116) avoids that false-positive risk but
+// doesn't match an attributed [endscript stop=""] at all, since \s*\] only
+// allows whitespace before the bracket. Requiring the whole trimmed line to
+// be one bracketed or "@" tag, then comparing just its first token, accepts
+// the attributed form like kag.parser.js while still rejecting a stray
+// "endscript" inside other text like the TypeScript version.
+func scriptBlockTagName(trimmedLine string) string {
+	var content string
+	switch {
+	case strings.HasPrefix(trimmedLine, "@"):
+		content = trimmedLine[1:]
+	case strings.HasPrefix(trimmedLine, "[") && strings.HasSuffix(trimmedLine, "]"):
+		content = trimmedLine[1 : len(trimmedLine)-1]
+	default:
+		return ""
+	}
+
+	fields := strings.Fields(content)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
 }
 
 // Parse parses scenario content and returns a ParsedScenario
@@ -64,7 +92,6 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 	sp.result = types.NewParseResult()
 	sp.labelMap = make(map[string]bool)
 	scenario := types.NewParsedScenario()
-	sp.lexer = NewLexer(content)
 	sp.currentLine = 1
 	elementIndex := 0
 
@@ -109,7 +136,7 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 
 		// Handle script blocks
 		if inScriptBlock {
-			if strings.TrimSpace(line) == "[endscript]" {
+			if scriptBlockTagName(line) == "endscript" {
 				// End of script block
 				inScriptBlock = false
 
@@ -135,7 +162,7 @@ func (sp *ScenarioParser) ParseWithResult(content string) (*types.ParsedScenario
 			}
 		}
 
-		if strings.TrimSpace(line) == "[iscript]" {
+		if scriptBlockTagName(line) == "iscript" {
 			// Start of script block
 			inScriptBlock = true
 			scriptStartLine = sp.currentLine
@@ -327,67 +354,6 @@ func (sp *ScenarioParser) parseLabelLine(line, originalLine string) (*types.Pars
 	return tag, labelInfo
 }
 
-// parseTagLine parses a tag line ([tag param=value])
-func (sp *ScenarioParser) parseTagLine(line string) []*types.ParsedTag {
-	var tags []*types.ParsedTag
-
-	// Find all tags in the line
-	i := 0
-	runes := []rune(line)
-
-	for i < len(runes) {
-		// Find opening bracket
-		for i < len(runes) && runes[i] != '[' {
-			i++
-		}
-
-		if i >= len(runes) {
-			break
-		}
-
-		// Find matching closing bracket
-		start := i
-		bracketDepth := 0
-		inQuotes := false
-		quoteChar := rune(0)
-
-		for i < len(runes) {
-			ch := runes[i]
-
-			if !inQuotes {
-				if ch == '[' {
-					bracketDepth++
-				} else if ch == ']' {
-					bracketDepth--
-					if bracketDepth == 0 {
-						i++
-						break
-					}
-				} else if ch == '"' || ch == '\'' {
-					inQuotes = true
-					quoteChar = ch
-				}
-			} else {
-				if ch == quoteChar && (i == 0 || runes[i-1] != '\\') {
-					inQuotes = false
-					quoteChar = 0
-				}
-			}
-			i++
-		}
-
-		// Extract tag string
-		tagStr := string(runes[start:i])
-
-		// Parse the tag
-		if parsedTag, err := sp.tagParser.ParseTag(tagStr, sp.currentLine); err == nil {
-			tags = append(tags, parsedTag)
-		}
-	}
-
-	return tags
-}
-
 // parseTextLine parses a text line with mixed content (text and tags)
 func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.ParsedTag {
 	var tags []*types.ParsedTag
@@ -451,14 +417,50 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 				i++
 			}
 
+			// Extract and parse tag
+			tagStr := string(runes[tagStart:i])
+
 			// Check for unmatched brackets
 			if bracketDepth > 0 {
+				// A stray quote right before the tag's real closing "]"
+				// makes the scanner above think it is still inside a
+				// quoted value, so the "]" is swallowed as quoted content
+				// instead of closing the tag. tagStr already ran to the
+				// end of the line, so it still ends with that "]" — try
+				// parsing it as-is and, on success, recover the tag with a
+				// warning instead of discarding the line (matches
+				// kag.parser.js's compensate_missing_quart).
+				//
+				// This recovery is deliberately as limited as the original:
+				//   - If a second, well-formed tag follows on the same line
+				//     (e.g. `[link storage="a.ks] [link storage="b.ks"]`),
+				//     the runaway quote swallows everything up to the
+				//     line's final "]", so the two tags merge into one and
+				//     the second tag's reference is lost — with no error,
+				//     only this warning. kag.parser.js has the same gap:
+				//     its state machine only resettles at end of line too.
+				//   - The recovered parameter value is not cleaned up: the
+				//     stray quote character stays in it (e.g. storage
+				//     becomes `cg.ks"` rather than `cg.ks`), so a
+				//     downstream reference check can still fail to resolve
+				//     it. kag.parser.js's makeParam has the same behavior —
+				//     an unquoted value only ends at whitespace, so the
+				//     extra quote is kept literally.
+				//   Both match kag.parser.js on purpose: this parser mirrors
+				//   what the real engine accepts, and a scenario the engine
+				//   itself cannot cleanly interpret is not this parser's to
+				//   fix up.
+				if strings.HasSuffix(tagStr, "]") {
+					if parsedTag, err := sp.tagParser.ParseTag(tagStr, sp.currentLine); err == nil {
+						sp.result.AddWarningWithContext(types.SyntaxError, sp.currentLine, tagStart+1, "compensated a missing quote termination in tag", originalLine)
+						tags = append(tags, parsedTag)
+						continue
+					}
+				}
 				sp.result.AddErrorWithContext(types.SyntaxError, sp.currentLine, tagStart+1, "unmatched opening bracket in tag", originalLine)
 				continue
 			}
 
-			// Extract and parse tag
-			tagStr := string(runes[tagStart:i])
 			if parsedTag, err := sp.tagParser.ParseTag(tagStr, sp.currentLine); err == nil {
 				tags = append(tags, parsedTag)
 			} else {
@@ -469,40 +471,4 @@ func (sp *ScenarioParser) parseTextLine(line, originalLine string) []*types.Pars
 	}
 
 	return tags
-}
-
-// parseComment checks if a line is a comment and should be ignored
-func (sp *ScenarioParser) parseComment(line string) bool {
-	trimmed := strings.TrimSpace(line)
-
-	// Single line comment
-	if strings.HasPrefix(trimmed, ";") {
-		return true
-	}
-
-	// Block comment start
-	if strings.HasPrefix(trimmed, "/*") {
-		return true
-	}
-
-	return false
-}
-
-// parseScriptBlock checks if a line is a script block tag and returns the parsed tag
-func (sp *ScenarioParser) parseScriptBlock(line string) *types.ParsedTag {
-	trimmed := strings.TrimSpace(line)
-
-	// Check for [iscript] tag
-	if trimmed == "[iscript]" {
-		tag := types.NewParsedTag("iscript", sp.currentLine)
-		return tag
-	}
-
-	// Check for [endscript] tag
-	if trimmed == "[endscript]" {
-		tag := types.NewParsedTag("endscript", sp.currentLine)
-		return tag
-	}
-
-	return nil
 }
